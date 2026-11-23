@@ -222,6 +222,17 @@ def load_all_places() -> List[Dict[str, Any]]:
         return []
 
 
+def get_place_image(name: str = "", destination: str = "", poi_id: str = "") -> tuple:
+    """
+    Lay duong dan anh thuc te va base64 URI cua dia diem tham quan.
+    Tra ve tuple: (auth_path, data_uri)
+    """
+    auth_path = get_authentic_image_path(poi_id, name, destination)
+    if auth_path:
+        return auth_path, get_html_image_src(auth_path)
+    return "", ""
+
+
 def enrich_place_image(place: Dict[str, Any]) -> Dict[str, Any]:
     """
     Nang cap anh cua dia diem bang anh chinh goc tu thu muc assets cuc bo.

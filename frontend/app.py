@@ -474,7 +474,7 @@ with tab_home:
                         p_score = p.get("score")
                         p_tags = p.get("tags") or p.get("matched_tags", [])
                         img_src, data_uri = get_place_image(p_name, p_dest)
-                        active_img = data_uri or img_src
+                        active_img = data_uri or p.get("image_url") or img_src
 
                         if active_img:
                             st.markdown(f'<div style="height: 160px; overflow: hidden; border-radius: 8px; margin-bottom: 10px;"><img src="{active_img}" style="width: 100%; height: 100%; object-fit: cover;" /></div>', unsafe_allow_html=True)
