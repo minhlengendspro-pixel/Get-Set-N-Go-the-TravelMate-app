@@ -33,7 +33,14 @@ from services.api_client import (
     check_backend_connection,
     BACKEND_BASE_URL
 )
-from services.places_service import get_place_image
+import importlib
+try:
+    import services.places_service
+    importlib.reload(services.places_service)
+    from services.places_service import get_place_image
+except Exception:
+    def get_place_image(name: str = "", destination: str = "", poi_id: str = "") -> tuple:
+        return "", ""
 
 API_URL = BACKEND_BASE_URL
 
