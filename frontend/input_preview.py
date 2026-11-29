@@ -1,7 +1,11 @@
 import streamlit as st
 from input_form import render_input_form
 from backend.config.tag_config import SUPPORTED_TAGS
-from input_api import validate_input_api, InputAPIError
+from input_api import (
+    validate_input_api,
+    save_preferences_api,
+    InputAPIError
+)
 
 st.set_page_config(
     page_title="TravelMate - Input Preview",
@@ -20,6 +24,10 @@ if "module1_input_response" not in st.session_state:
     st.session_state["module1_input_response"] = None
 if "module1_api_error" not in st.session_state:
     st.session_state["module1_api_error"] = None
+if "module1_preference_id" not in st.session_state:
+    st.session_state["module1_preference_id"] = None
+if "module1_save_error" not in st.session_state:
+    st.session_state["module1_save_error"] = None
 with st.sidebar:
     submitted, payload = render_input_form(
         destinations,
@@ -29,6 +37,8 @@ if submitted:
     st.session_state["module1_confirmed_payload"] = payload
     st.session_state["module1_input_response"] = None
     st.session_state["module1_api_error"] = None
+    st.session_state["module1_preference_id"] = None
+    st.session_state["module1_save_error"] = None
     if payload is not None:
         try:
             with st.spinner("Đang xử lý thông tin..."):
@@ -108,3 +118,35 @@ else:
         st.write(", ".join(allergies))
     with st.expander("Xem JSON Response gốc"):
         st.json(input_response)
+# Lưu thông tin vào dtb
+if input_response is not None and confirmed_payload is not None:
+    st.divider()
+    st.subheader("Lưu sở thích chuyến đi")
+    save_clicked = st.button(
+        "Lưu sở thích",
+        disabled=(
+            st.session_state["module1_preference_id"] is not None
+        )
+    )
+    if save_clicked:
+        st.session_state["module1_save_error"] = None
+        try:
+            with st.spinner("Đang lưu sở thích..."):
+                save_result = save_preferences_api(
+                    confirmed_payload
+                )
+            preference_id = save_result["data"]["preference_id"]
+            st.session_state["module1_preference_id"] = preference_id
+            st.rerun()
+        except InputAPIError as error:
+            st.session_state["module1_save_error"] = str(error)
+    saved_id = st.session_state["module1_preference_id"]
+    save_error = st.session_state["module1_save_error"]
+    if saved_id is not None:
+        st.success("Lưu sở thích thành công!")
+        st.write("Preference ID:", saved_id)
+    elif save_error is not None:
+        st.error(save_error)
+        st.caption(
+            "Nếu yêu cầu bị timeout, hãy kiểm tra MongoDB trước khi thử lưu lại."
+        )

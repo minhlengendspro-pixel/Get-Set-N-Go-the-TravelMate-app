@@ -4,10 +4,12 @@ from backend.models.input_context import InputContextResponse
 
 API_BASE_URL = "http://127.0.0.1:8000"
 INPUT_API_URL = f"{API_BASE_URL}/api/input/validate"
+PREFERENCES_API_URL = f"{API_BASE_URL}/api/input/preferences"
 
 HTTP_ERRORS = {
     404: "Lỗi 404: Không tìm thấy Input API.",
-    405: "Lỗi 405: Input API yêu cầu phương thức POST."
+    405: "Lỗi 405: Input API yêu cầu phương thức POST.",
+    503: "Lỗi 503: Backend hoặc Database chưa sẵn sàng."
 }
 
 class InputAPIError(Exception):
@@ -68,10 +70,10 @@ def check_input_response(result): # Kiểm tra cấu trúc Response
             "Dữ liệu Backend trả về không đúng cấu trúc."
         )
 
-def validate_input_api(payload): # Gửi Request đến Backend
+def post_input_api(url, payload, expected_status): # Gửi Request đến Backend
     try:
         response = requests.post(
-            INPUT_API_URL,
+            url,
             json = payload,
             timeout=10,
         )
@@ -99,7 +101,7 @@ def validate_input_api(payload): # Gửi Request đến Backend
         raise InputAPIError(
             f"Lỗi {status_code}: Backend gặp lỗi nội bộ."
             )
-    elif status_code != 200:
+    elif status_code != expected_status:
         raise InputAPIError(
             f"Input API trả về mã HTTP {status_code}."
             )
@@ -109,5 +111,50 @@ def validate_input_api(payload): # Gửi Request đến Backend
         raise InputAPIError(
             "Backend không trả về JSON hợp lệ."
         )
+    return result
+
+def validate_input_api(payload):
+    result = post_input_api(
+        INPUT_API_URL,
+        payload,
+        200
+    )
     check_input_response(result)
+    return result
+
+def check_preferences_response(result):
+    if not isinstance(result, dict):
+        raise InputAPIError(
+            "Response lưu sở thích không hợp lệ."
+        )
+    if result.get("success") is not True:
+        raise InputAPIError(
+            "Backend chưa xác nhận lưu thành công."
+        )
+    if not isinstance(result.get("message"), str):
+        raise InputAPIError(
+            "Response thiếu thông báo hợp lệ."
+        )
+    data = result.get("data")
+    if not isinstance(data, dict):
+        raise InputAPIError(
+            "Response thiếu dữ liệu lưu sở thích."
+        )
+    preference_id = data.get("preference_id")
+    if not isinstance(preference_id, str):
+        raise InputAPIError(
+            "Preference ID không hợp lệ."
+        )
+    if preference_id.strip() == "":
+        raise InputAPIError(
+            "Preference ID không được để trống."
+        )
+
+def save_preferences_api(payload):
+    result = post_input_api(
+        PREFERENCES_API_URL,
+        payload,
+        201
+    )
+    check_preferences_response(result)
     return result

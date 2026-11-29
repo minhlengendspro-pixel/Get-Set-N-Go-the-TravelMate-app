@@ -1,6 +1,24 @@
 from pymongo.collection import Collection
 from backend.models.user_preferences import UserPreferences
 from bson import ObjectId
+from backend.models.input_context import (
+    InputContextRequest,
+    InputContextResponse
+)
+
+def build_preferences(
+    request: InputContextRequest,
+    context: InputContextResponse
+):
+    preferences = UserPreferences(
+        destination=context.destination,
+        mode=context.mode,
+        interests=request.interests,
+        tags=context.tags,
+        budget=context.budget,
+        duration=context.duration
+    )
+    return preferences
 
 def save_preferences(
     preferences: UserPreferences,
