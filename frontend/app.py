@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
+
 # ============================================================
 # 1. CẤU HÌNH TRANG VÀ API
 # ============================================================
@@ -83,11 +84,32 @@ for key, value in DEFAULT_STATES.items():
 # ============================================================
 
 HOBBY_TAGS = {
-    "Đi biển": "biển đảo",
-    "Leo núi": "leo núi & trekking",
-    "Tham quan địa điểm lịch sử": "kiến trúc & di tích cổ",
-    "Ngắm cảnh đẹp thiên nhiên": "thiên nhiên",
-    "Ẩm thực địa phương": "ẩm thực",
+    # Nhóm địa hình
+    "biển đảo": "biển đảo",
+    "núi rừng": "núi rừng",
+    "sông nước": "sông nước",
+    "làng quê & đồng bằng": "làng quê & đồng bằng",
+    "đô thị": "đô thị",
+
+    # Nhóm thể loại
+    "thiên nhiên": "thiên nhiên",
+    "văn hóa - lịch sử": "văn hóa - lịch sử",
+    "nghỉ dưỡng": "nghỉ dưỡng",
+    "ẩm thực": "ẩm thực",
+    "vui chơi giải trí": "vui chơi giải trí",
+
+    # Nhóm trải nghiệm và đặc trưng
+    "hải sản tươi sống": "hải sản tươi sống",
+    "ẩm thực đường phố": "ẩm thực đường phố",
+    "cà phê & trà": "cà phê & trà",
+    "đặc sản địa phương": "đặc sản địa phương",
+    "kiến trúc & di tích cổ": "kiến trúc & di tích cổ",
+    "du lịch tâm linh": "du lịch tâm linh",
+    "check-in sống ảo": "check-in sống ảo",
+    "tắm biển & lặn ngắm san hô": "tắm biển & lặn ngắm san hô",
+    "leo núi & trekking": "leo núi & trekking",
+    "ngắm hoàng hôn & bình minh": "ngắm hoàng hôn & bình minh",
+    "lễ hội dân gian": "lễ hội dân gian",
 }
 
 MODE_OPTIONS = {
