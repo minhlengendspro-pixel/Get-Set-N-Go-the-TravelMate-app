@@ -1,627 +1,2803 @@
 """
-TRAVELMATE AI - UNIFIED FRONTEND APPLICATION
-He thong Lap ke hoach Du lich & Bao ve Y te
-Tich hop toan dien 4 Module thanh vien:
-- Module 1 (Thanh vien 1): Nhan dien che do du lich (Mode) va Phan tich so thich
-- Module 2 (Thanh vien 2): Cat tia an toan y te (Hard Pruning di ung) va Tran ngan sach
-- Module 3 (Thanh vien 3): Goi y dia diem tham quan Cosine & Jaccard AI Engine
-- Module 4 (Thanh vien 4): Khung quan ly lich trinh chi tiet va Ban do
+TRAVELMATE AI - GIAO DIEN THUAN STREAMLIT (1.66.1)
+He thong Lap ke hoach Du lich Thong minh & Bao ve An toan Y te:
+- Thanh vien 1: Che do du lich (family, couple, solo, random), 21 nhan chuan, user_text (<= 30 tu), POST /api/input/validate
+- Thanh vien 2: Cat tia an toan di ung & ngan sach (POST /api/restaurants/prune-safe), dac san dia phuong (/api/foods/by-destination)
+- Thanh vien 3: Goi y diem den AI Weighted Cosine Similarity (POST /api/places/recommend), GET /api/places/destinations & GET /api/places/
+- Khop noi Thanh vien 4: Danh sach diem den & quan an an toan, lich trinh du kien theo ngay & JSON ban giao
 """
 
-import streamlit as st
-import requests
-from typing import Dict, Any, List, Optional
+import csv
+import html
+import importlib
+import io
+import json
+import math
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-# Thiet lap cau hinh trang Streamlit
+import streamlit as st
+
 st.set_page_config(
-    page_title="TravelMate AI - He thong Lap ke hoach Du lich & Y te",
+    page_title="TravelMate AI - Trợ lý Hành trình & An toàn Ẩm thực",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# Them duong dan goc vao sys.path de import cac services noi bo
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
+import services.api_client as _api_mod
+import services.input_service as _input_mod
+import services.places_service as _places_mod
+
+
+def _ensure_latest_services() -> None:
+    """Chi reload submodule khi file tren dia thay doi hoac phien ban trong bo nho da cu."""
+    required_symbols = {
+        _api_mod: ("validate_travel_input", "fetch_foods_by_destination"),
+        _input_mod: ("SUPPORTED_TAGS_GROUPED", "MODE_TAG_WEIGHT"),
+        _places_mod: (
+            "get_showcase_landmarks",
+            "get_offline_destinations",
+            "get_place_image",
+            "get_destinations_by_region",
+            "rank_candidate_destinations",
+            "load_all_places",
+            "filter_catalog_places",
+        ),
+    }
+    for mod, syms in required_symbols.items():
+        mod_file = getattr(mod, "__file__", None)
+        cur_mtime = os.path.getmtime(mod_file) if mod_file and os.path.exists(mod_file) else None
+        prev_mtime = getattr(mod, "__tm_mtime__", None)
+        missing_sym = any(not hasattr(mod, s) for s in syms)
+        if missing_sym or (prev_mtime is not None and cur_mtime is not None and cur_mtime != prev_mtime):
+            importlib.reload(mod)
+        if cur_mtime is not None:
+            setattr(mod, "__tm_mtime__", cur_mtime)
+
+
+_ensure_latest_services()
+
 from services.api_client import (
-    fetch_safe_restaurants,
-    fetch_recommended_places,
     check_backend_connection,
-    BACKEND_BASE_URL
+    fetch_destinations,
+    fetch_foods_by_destination,
+    fetch_places_by_destination,
+    fetch_recommended_places,
+    fetch_safe_restaurants,
+    validate_travel_input,
 )
-import importlib
-try:
-    import services.places_service
-    importlib.reload(services.places_service)
-    from services.places_service import get_place_image
-except Exception:
-    def get_place_image(name: str = "", destination: str = "", poi_id: str = "") -> tuple:
-        return "", ""
-
-API_URL = BACKEND_BASE_URL
-
-
-# ==============================================================================
-# CSS SCOPED CUSTOM STYLING (ATLAS EDITORIAL & WCAG COMPLIANT - ZERO EMOJIS)
-# ==============================================================================
-st.markdown("""
-<style>
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap');
-
-    html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    }
-
-    /* Style cho Tab tong the */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 16px;
-        border-bottom: 2px solid #e2e8f0;
-        margin-bottom: 20px;
-    }
-    .stTabs [data-baseweb="tab"] {
-        font-family: 'Space Mono', monospace;
-        font-size: 0.95rem;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        padding: 12px 20px;
-        color: #64748b;
-    }
-    .stTabs [aria-selected="true"] {
-        color: #0f2b48 !important;
-        border-bottom-color: #0f2b48 !important;
-    }
-
-    /* Hero Banner */
-    .hero-banner {
-        background: linear-gradient(135deg, #f0f7ff 0%, #e0effe 100%);
-        border: 1px solid #bfdbfe;
-        border-radius: 16px;
-        padding: 24px 30px;
-        margin-bottom: 24px;
-    }
-    .hero-tag {
-        font-family: 'Space Mono', monospace;
-        font-size: 0.72rem;
-        letter-spacing: 1.5px;
-        color: #1e40af;
-        text-transform: uppercase;
-        font-weight: 700;
-        margin-bottom: 6px;
-    }
-    .hero-title {
-        font-family: 'Playfair Display', Georgia, serif;
-        font-size: 2.1rem;
-        font-weight: 700;
-        color: #0f2b48;
-        margin: 0 0 8px 0;
-        line-height: 1.25;
-    }
-    .hero-subtitle {
-        font-size: 0.96rem;
-        color: #334155;
-        line-height: 1.6;
-        margin: 0;
-    }
-
-    /* Sub-section Title */
-    .section-title {
-        font-family: 'Playfair Display', Georgia, serif;
-        font-size: 1.45rem;
-        color: #0f2b48;
-        font-weight: 700;
-        margin-top: 20px;
-        margin-bottom: 12px;
-        border-left: 4px solid #0f2b48;
-        padding-left: 12px;
-    }
-    .section-caption {
-        font-family: 'Space Mono', monospace;
-        font-size: 0.72rem;
-        color: #64748b;
-        letter-spacing: 1.2px;
-        text-transform: uppercase;
-        margin-bottom: 4px;
-    }
-
-    /* Badges an toan y te */
-    .badge-safe {
-        display: inline-block;
-        padding: 4px 10px;
-        background-color: #ecfdf5;
-        color: #065f46;
-        border: 1px solid #a7f3d0;
-        border-radius: 6px;
-        font-family: 'Space Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-    }
-    .badge-conditional {
-        display: inline-block;
-        padding: 4px 10px;
-        background-color: #fffbeb;
-        color: #92400e;
-        border: 1px solid #fde68a;
-        border-radius: 6px;
-        font-family: 'Space Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-    }
-    .badge-ai-score {
-        display: inline-block;
-        padding: 4px 10px;
-        background-color: #eff6ff;
-        color: #1d4ed8;
-        border: 1px solid #bfdbfe;
-        border-radius: 6px;
-        font-family: 'Space Mono', monospace;
-        font-size: 0.72rem;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-    }
-
-    /* Thong bao an toan y te */
-    .warning-box {
-        background-color: #fff7ed;
-        border-left: 4px solid #f97316;
-        padding: 10px 14px;
-        border-radius: 6px;
-        font-size: 0.86rem;
-        color: #9a3412;
-        margin-bottom: 12px;
-        line-height: 1.5;
-    }
-
-    /* Tag pill */
-    .pill-tag {
-        display: inline-block;
-        padding: 3px 8px;
-        background-color: #f1f5f9;
-        color: #334155;
-        border-radius: 4px;
-        font-size: 0.75rem;
-        margin-right: 6px;
-        margin-bottom: 6px;
-    }
-</style>
-""", unsafe_allow_html=True)
+from services.input_service import (
+    MODE_DESCRIPTIONS,
+    MODE_LABELS_BY_KEY,
+    MODE_OPTIONS,
+    MODE_TAG_WEIGHT,
+    RANDOM_DISCOVERY_TAGS,
+    SUPPORTED_TAGS,
+    SUPPORTED_TAGS_GROUPED,
+    TAG_DISPLAY_LABELS,
+    calculate_tag_weights,
+    count_words,
+    format_mode_weights_summary,
+    parse_user_preferences,
+)
+from services.places_service import (
+    filter_catalog_places,
+    get_destinations_by_region,
+    get_offline_destinations,
+    get_place_image,
+    get_place_metadata,
+    get_showcase_landmarks,
+    load_all_places,
+    rank_candidate_destinations,
+)
 
 
 # ==============================================================================
-# CAU HINH DANH MUC & CHUAN HOA DU LIEU
+# CSS TOI THIEU PHAM VI CHUẨN STREAMLIT 1.66 (COASTAL SLATE & SAFE LAGOON)
 # ==============================================================================
+st.markdown(
+    "<style>"
+    "@media (min-width: 992px) { section[data-testid='stSidebar'] { min-width: 345px; max-width: 385px; } }"
+    ".tabular-num, [data-testid='stMetricValue'] { font-variant-numeric: tabular-nums; }"
+    "[data-testid='stMetricValue'] { font-size: 1.35rem !important; white-space: normal !important; line-height: 1.25 !important; overflow-wrap: break-word !important; }"
+    ".stTabs [data-baseweb='tab-list'] { gap: 10px; border-bottom: 1px solid #CBD5E1; margin-bottom: 18px; }"
+    ".stTabs [data-baseweb='tab'] { font-size: 0.94rem; font-weight: 600; padding: 10px 18px; color: #475569; }"
+    ".stTabs [aria-selected='true'] { color: #0F2B48 !important; font-weight: 700; }"
+    ".stTabs [data-baseweb='tab-highlight'] { background-color: #0F766E !important; height: 3px !important; }"
+    "[class*='interest_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'], [class*='interest_tags'] [data-baseweb='tag'] { background-color: #CCFBF1 !important; color: #115E59 !important; border: 1px solid #5EEAD4 !important; }"
+    "[class*='interest_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'] span, [class*='interest_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'] svg, [class*='interest_tags'] [data-baseweb='tag'] span, [class*='interest_tags'] [data-baseweb='tag'] svg { color: #115E59 !important; fill: #115E59 !important; }"
+    "[class*='allergen_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'], [class*='allergen_tags'] [data-baseweb='tag'] { background-color: #DC2626 !important; color: #FFFFFF !important; border: 1px solid #B91C1C !important; }"
+    "[class*='allergen_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'] span, [class*='allergen_tags'] div[data-testid='stMultiSelect'] [data-baseweb='tag'] svg, [class*='allergen_tags'] [data-baseweb='tag'] span, [class*='allergen_tags'] [data-baseweb='tag'] svg { color: #FFFFFF !important; fill: #FFFFFF !important; }"
+    "[class*='st-key-selected_card_'] { background-color: #F0FDFA !important; border: 2px solid #0F766E !important; border-radius: 0.625rem !important; }"
+    "div[data-testid='stVerticalBlockBorderWrapper'] { transition: border-color 0.2s ease, box-shadow 0.2s ease; }"
+    "div[data-testid='stVerticalBlockBorderWrapper']:hover { border-color: #94A3B8; box-shadow: 0 8px 20px -6px rgba(15, 43, 72, 0.08); }"
+    "button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #0F766E !important; outline-offset: 2px !important; }"
+    ".tm-hero { position: relative; border-radius: 12px; overflow: hidden; min-height: 158px; display: flex; align-items: flex-end; margin-bottom: 16px; background: linear-gradient(120deg, #0F2B48 0%, #0F766E 100%); border: 1px solid #CBD5E1; }"
+    ".tm-hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }"
+    ".tm-hero-scrim { position: relative; z-index: 2; width: 100%; padding: 22px 26px; background: linear-gradient(95deg, rgba(15,43,72,0.92) 0%, rgba(15,43,72,0.78) 58%, rgba(15,43,72,0.42) 100%); }"
+    "[data-testid='stMarkdownContainer'] .tm-hero-eyebrow, .tm-hero-eyebrow { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #99F6E4 !important; margin-bottom: 6px; }"
+    "[data-testid='stMarkdownContainer'] .tm-hero-title, .tm-hero-title { font-size: 1.75rem; font-weight: 800; color: #FFFFFF !important; margin: 0 0 6px 0; line-height: 1.22; letter-spacing: -0.02em; }"
+    "[data-testid='stMarkdownContainer'] .tm-hero-sub, .tm-hero-sub { font-size: 0.93rem; color: #F1F5F9 !important; margin: 0; max-width: 72ch; line-height: 1.5; }"
+    ".tm-mode-desc { font-size: 0.84rem; color: #475569; line-height: 1.45; min-height: 3.8em; margin-bottom: 10px; }"
+    ".place-photo-box { position: relative; height: 176px; border-radius: 8px; overflow: hidden; margin-bottom: 10px; background: linear-gradient(135deg, #0F2B48 0%, #0F766E 100%); display: flex; align-items: center; justify-content: center; text-align: center; }"
+    ".place-photo-fallback { padding: 12px; color: #F8FAFC; font-weight: 700; font-size: 0.96rem; line-height: 1.35; }"
+    ".place-photo-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform 0.35s ease; }"
+    ".place-photo-box:hover img { transform: scale(1.04); }"
+    ".place-card-title { font-size: 1.02rem; font-weight: 700; color: #0F172A; line-height: 1.38; min-height: 2.76em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 4px; }"
+    ".place-card-desc { font-size: 0.87rem; color: #475569; line-height: 1.48; min-height: 4.44em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 8px; }"
+    ".tm-warn-box { background-color: #FFFBEB; border: 1px solid #FCD34D; border-radius: 8px; padding: 10px 14px; font-size: 0.86rem; color: #78350F; line-height: 1.5; margin: 8px 0; }"
+    ".tm-empty-box { background-color: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: 16px 20px; font-size: 0.9rem; color: #7F1D1D; line-height: 1.6; margin: 10px 0; }"
+    ".tm-meta-box { background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px 14px; font-size: 0.87rem; color: #1E293B; line-height: 1.65; }"
+    "</style>",
+    unsafe_allow_html=True,
+)
 
-# 1. Danh sach tinh thanh mac dinh va goi tu Backend
-@st.cache_data(ttl=300)
-def load_destinations():
-    try:
-        response = requests.get(f"{API_URL}/api/places/destinations", timeout=5)
-        if response.status_code == 200:
-            data = response.json().get("data", [])
-            if data:
-                return data
-    except Exception:
-        pass
-    return [
-        "Đà Nẵng", "Hà Nội", "Thành phố Hồ Chí Minh", "Khánh Hòa", 
-        "Quảng Nam", "Lâm Đồng", "Thừa Thiên Huế", "Kiên Giang", "Ninh Bình"
-    ]
 
-# 2. Anh xa so thich giao dien sang tag chuan cua Module 1 & 3
-HOBBY_TAGS = {
-    "Đi biển": "biển đảo",
-    "Leo núi & Trekking": "leo núi & trekking",
-    "Tham quan di tích lịch sử": "kiến trúc & di tích cổ",
-    "Ngắm cảnh thiên nhiên": "thiên nhiên",
-    "Hải sản tươi sống": "hải sản tươi sống",
-    "Ẩm thực đường phố": "ẩm thực đường phố",
-    "Nghỉ dưỡng & Thư giãn": "nghỉ dưỡng",
-    "Vui chơi giải trí": "vui chơi giải trí",
-    "Khám phá văn hóa bản địa": "văn hóa - lịch sử"
-}
+# ==============================================================================
+# HANG SO VA CAU HINH DU LIEU DUNG CHUNG
+# ==============================================================================
+TAB_CATALOG: str = "Kho 315 điểm đến"
+TAB_LABELS: List[str] = ["Trang chủ", TAB_CATALOG, "Lịch trình chi tiết", "Lịch sử chuyến đi"]
 
-# 3. Chế độ du lịch (Module 1)
-MODE_OPTIONS = {
-    "Đi du lịch cùng gia đình": "family",
-    "Đi du lịch cùng người yêu": "couple",
-    "Đi du lịch một mình": "solo",
-    "Để AI tự do lựa chọn": "random"
-}
+COMMON_ALLERGENS: List[str] = [
+    "tôm",
+    "cua",
+    "hải sản",
+    "cá",
+    "đậu phộng",
+    "trứng",
+    "sữa",
+    "gluten",
+    "đậu nành",
+    "mè (vừng)",
+    "thịt bò",
+]
 
-# 4. Danh mục chất gây dị ứng phổ biến (Module 2)
-COMMON_ALLERGENS = [
-    "tôm", "cua", "hải sản", "đậu phộng", "trứng", "sữa", "cá", "gluten", "đậu nành", "mè (vừng)"
+QUICK_PRESETS: List[Dict[str, Any]] = [
+    {
+        "id": "danang_family",
+        "title": "Đà Nẵng · Gia đình 3 ngày",
+        "desc": "Ưu tiên vui chơi biển đảo, ăn uống tránh dị ứng tôm, trần 150.000đ/bữa.",
+        "destination": "Đà Nẵng",
+        "mode_label": "Đi du lịch cùng gia đình",
+        "tags": ["biển đảo", "vui chơi giải trí"],
+        "duration": 3,
+        "budget": 8000000,
+        "group_size": 4,
+        "allergens": ["tôm"],
+        "meal_cap": 150000,
+    },
+    {
+        "id": "lamdong_couple",
+        "title": "Đà Lạt (Lâm Đồng) · Cặp đôi 3 ngày",
+        "desc": "Nghỉ dưỡng nhẹ nhàng, cà phê trà và ngắm hoàng hôn cao nguyên.",
+        "destination": "Lâm Đồng",
+        "mode_label": "Đi du lịch cùng người yêu",
+        "tags": ["cà phê & trà", "nghỉ dưỡng", "ngắm hoàng hôn & bình minh"],
+        "duration": 3,
+        "budget": 6000000,
+        "group_size": 2,
+        "allergens": [],
+        "meal_cap": 200000,
+    },
+    {
+        "id": "ninhbinh_solo",
+        "title": "Ninh Bình · Khám phá 2 ngày",
+        "desc": "Thiên nhiên non nước, văn hóa cố đô và kiểm soát dị ứng đậu phộng.",
+        "destination": "Ninh Bình",
+        "mode_label": "Đi du lịch một mình",
+        "tags": ["thiên nhiên", "núi rừng", "văn hóa - lịch sử"],
+        "duration": 2,
+        "budget": 3500000,
+        "group_size": 1,
+        "allergens": ["đậu phộng"],
+        "meal_cap": 150000,
+    },
+]
+
+GROUP_TAG_LIST: List[tuple] = list(SUPPORTED_TAGS_GROUPED.items())
+
+SIDEBAR_VIBE_OPTIONS: List[str] = [
+    "biển đảo",
+    "núi rừng",
+    "văn hóa - lịch sử",
+    "nghỉ dưỡng",
+    "ẩm thực",
+    "vui chơi giải trí",
+]
+
+MODE_CARDS: List[Dict[str, Any]] = [
+    {
+        "key": "solo",
+        "badge": "SOLO",
+        "title": "Đi du lịch một mình",
+        "mode_label": "Đi du lịch một mình",
+        "default_group": 1,
+        "desc": "Ưu tiên leo núi & trekking, thiên nhiên và khám phá núi rừng tự do.",
+    },
+    {
+        "key": "couple",
+        "badge": "COUPLE",
+        "title": "Cùng người yêu",
+        "mode_label": "Đi du lịch cùng người yêu",
+        "default_group": 2,
+        "desc": "Ưu tiên ngắm hoàng hôn & bình minh, nghỉ dưỡng, cà phê & trà.",
+    },
+    {
+        "key": "family",
+        "badge": "FAMILY",
+        "title": "Cùng gia đình",
+        "mode_label": "Đi du lịch cùng gia đình",
+        "default_group": 4,
+        "desc": "Ưu tiên vui chơi giải trí, nghỉ dưỡng và văn hóa - lịch sử nhiều thế hệ.",
+    },
+    {
+        "key": "random",
+        "badge": "RANDOM",
+        "title": "Để AI tự do lựa chọn",
+        "mode_label": "Để AI tự do lựa chọn",
+        "default_group": 2,
+        "desc": "Trọng số cân bằng cho mọi nhóm sở thích để AI tự do khám phá.",
+    },
+]
+
+# 3 cach chon diem den giup nguoi dung linh hoat khi chua chot 1 tinh co dinh
+DEST_SCOPE_FIXED = "Chọn 1 tỉnh cố định"
+DEST_SCOPE_MULTI = "So sánh nhiều tỉnh (tối đa 3)"
+DEST_SCOPE_AUTO = "Chưa quyết định (AI gợi ý)"
+DEST_SCOPE_OPTIONS: List[str] = [
+    DEST_SCOPE_FIXED,
+    DEST_SCOPE_MULTI,
+    DEST_SCOPE_AUTO,
+]
+REGION_FILTER_OPTIONS: List[str] = [
+    "Toàn quốc (Cả 3 miền)",
+    "Miền Bắc",
+    "Miền Trung & Tây Nguyên",
+    "Miền Nam",
 ]
 
 
 # ==============================================================================
-# KHOI TAO STATE PHIEN LAM VIEC
+# HAM HO TRO CACHE, TRANG THAI VA CALLBACK WIDGET
 # ==============================================================================
-if "is_submitted" not in st.session_state:
-    st.session_state.is_submitted = False
-if "rec_places" not in st.session_state:
-    st.session_state.rec_places = []
-if "safe_restaurants" not in st.session_state:
-    st.session_state.safe_restaurants = []
-if "restaurant_stats" not in st.session_state:
-    st.session_state.restaurant_stats = {}
-if "selected_restaurants" not in st.session_state:
-    st.session_state.selected_restaurants = set()
+def load_destinations_safe() -> List[str]:
+    """
+    Tai danh sach tinh/thanh tu Backend API (GET /api/places/destinations).
+    Chi cache khi API thanh cong; fallback 64 tinh/thanh chuan khi Backend chua bat.
+    """
+    if st.session_state.get("cached_destinations"):
+        return st.session_state.cached_destinations
+
+    res = fetch_destinations(timeout=3)
+    if res["success"] and res["data"]:
+        st.session_state.cached_destinations = res["data"]
+        return res["data"]
+
+    return get_offline_destinations()
+
+
+def _sync_quick_groups_from_interests() -> None:
+    selected_set = set(st.session_state.get("dlg_interest_tags", []))
+    for idx, (_, group_tags) in enumerate(GROUP_TAG_LIST):
+        st.session_state[f"dlg_quick_group_{idx}"] = [t for t in group_tags if t in selected_set]
+
+
+def _sync_interests_from_quick_group(group_idx: int, group_tags: List[str]) -> None:
+    chosen_in_group = set(st.session_state.get(f"dlg_quick_group_{group_idx}", []))
+    current = list(st.session_state.get("dlg_interest_tags", []))
+    group_set = set(group_tags)
+    updated = [t for t in current if t not in group_set]
+    for tag in group_tags:
+        if tag in chosen_in_group and tag not in updated:
+            updated.append(tag)
+    st.session_state["dlg_interest_tags"] = updated
+
+
+def _seed_dialog_from_trip_cfg(destinations: List[str]) -> None:
+    """Nap cau hinh goc tu trip_cfg vao cac widget dlg_* truoc khi mo hop thoai."""
+    cfg = dict(st.session_state.get("trip_cfg", {}))
+    default_dest = "Đà Nẵng" if "Đà Nẵng" in destinations else (destinations[0] if destinations else "Đà Nẵng")
+    dest_val = cfg.get("destination", default_dest)
+    if dest_val not in destinations and destinations:
+        dest_val = default_dest
+
+    scope_val = cfg.get("dest_scope", DEST_SCOPE_FIXED)
+    if scope_val not in DEST_SCOPE_OPTIONS:
+        scope_val = DEST_SCOPE_FIXED
+
+    candidates_val = [d for d in cfg.get("dest_candidates", []) if d in destinations][:3]
+    region_val = cfg.get("dest_region", REGION_FILTER_OPTIONS[0])
+    if region_val not in REGION_FILTER_OPTIONS:
+        region_val = REGION_FILTER_OPTIONS[0]
+
+    st.session_state["dlg_mode_label"] = cfg.get("mode_label", list(MODE_OPTIONS.keys())[0])
+    st.session_state["dlg_dest_scope"] = scope_val
+    st.session_state["dlg_destination"] = dest_val
+    st.session_state["dlg_dest_candidates"] = candidates_val
+    st.session_state["dlg_dest_region"] = region_val
+    st.session_state["dlg_interest_tags"] = [t for t in cfg.get("interest_tags", []) if t in SUPPORTED_TAGS]
+    st.session_state["dlg_user_text"] = cfg.get("user_text", "")
+    st.session_state["dlg_duration"] = int(cfg.get("duration", 3))
+    st.session_state["dlg_budget"] = int(cfg.get("budget", 6000000))
+    st.session_state["dlg_top_k"] = int(cfg.get("top_k", 6))
+    st.session_state["dlg_group_size"] = int(cfg.get("group_size", 4))
+    st.session_state["dlg_allergen_tags"] = list(cfg.get("allergen_tags", []))
+    st.session_state["dlg_custom_allergens"] = cfg.get("custom_allergens", "")
+    st.session_state["dlg_use_auto_budget"] = bool(cfg.get("use_auto_budget", False))
+    st.session_state["dlg_max_meal_budget"] = int(cfg.get("max_meal_budget", 150000))
+    _sync_quick_groups_from_interests()
+
+
+def _save_dialog_vals_to_trip_cfg(vals: Dict[str, Any]) -> None:
+    st.session_state["trip_cfg"] = {
+        "mode_label": vals["mode_label"],
+        "dest_scope": vals.get("dest_scope", DEST_SCOPE_FIXED),
+        "destination": vals["destination"],
+        "dest_candidates": list(vals.get("dest_candidates", [])),
+        "dest_region": vals.get("dest_region", REGION_FILTER_OPTIONS[0]),
+        "interest_tags": list(vals["selected_tags"]),
+        "user_text": vals["user_text"],
+        "duration": int(vals["duration_days"]),
+        "budget": int(vals["total_budget"]),
+        "top_k": int(vals["top_k"]),
+        "group_size": int(vals["group_size"]),
+        "allergen_tags": list(vals["group_allergens"]),
+        "custom_allergens": vals["custom_allergens_text"],
+        "use_auto_budget": bool(vals["use_auto_budget"]),
+        "max_meal_budget": int(vals["max_budget_per_meal"]),
+    }
+
+
+def reset_live_filters(meal_cap: int = 150000) -> None:
+    """Dat lai cac bo loc nhanh o Sidebar khop voi muc tran hien tai."""
+    slider_max = max(500000, int(meal_cap))
+    st.session_state["flt_meal_cap"] = min(max(int(meal_cap), 30000), slider_max)
+    st.session_state["flt_min_rating"] = 0.0
+    st.session_state["flt_only_100_safe"] = False
+    st.session_state["flt_vibe_tags"] = []
+
+
+def init_session_state(destinations: List[str]) -> None:
+    default_dest = "Đà Nẵng" if "Đà Nẵng" in destinations else (destinations[0] if destinations else "Đà Nẵng")
+    default_cfg: Dict[str, Any] = {
+        "mode_label": list(MODE_OPTIONS.keys())[0],
+        "dest_scope": DEST_SCOPE_FIXED,
+        "destination": default_dest,
+        "dest_candidates": [],
+        "dest_region": REGION_FILTER_OPTIONS[0],
+        "interest_tags": ["biển đảo", "vui chơi giải trí"],
+        "user_text": "",
+        "duration": 3,
+        "budget": 6000000,
+        "top_k": 6,
+        "group_size": 4,
+        "allergen_tags": ["tôm"],
+        "custom_allergens": "",
+        "use_auto_budget": False,
+        "max_meal_budget": 150000,
+    }
+    defaults: Dict[str, Any] = {
+        "main_tab": "Trang chủ",
+        "is_submitted": False,
+        "auto_run_pending": False,
+        "active_dialog_open": False,
+        "cached_destinations": None,
+        "validated_context": None,
+        "parsed_tags": [],
+        "parsed_from_text": [],
+        "excluded_from_text": [],
+        "tag_weights": {},
+        "used_random_fallback": False,
+        "rec_places": [],
+        "all_dest_places": [],
+        "safe_restaurants": [],
+        "restaurant_stats": {},
+        "local_foods": [],
+        "multi_dest_results": {},
+        "ranked_dest_cards": [],
+        "preview_dest": default_dest,
+        "selected_places": {},
+        "selected_restaurants": {},
+        "trip_history": [],
+        "api_errors": {},
+        "last_params": {},
+        "trip_cfg": dict(default_cfg),
+        "sb_tech_mode": False,
+        "flt_meal_cap": 150000,
+        "flt_min_rating": 0.0,
+        "flt_only_100_safe": False,
+        "flt_vibe_tags": [],
+        "place_sort_mode": "Độ phù hợp AI",
+        "place_only_selected": False,
+        "cat_page_num": 1,
+        "cat_view_mode": "Thẻ trực quan (Kèm ảnh)",
+        "cat_inline_content": False,
+    }
+    for key, val in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = val
+
+    if st.session_state["trip_cfg"].get("destination") not in destinations and destinations:
+        st.session_state["trip_cfg"]["destination"] = default_dest
+
+    if "dlg_destination" not in st.session_state:
+        _seed_dialog_from_trip_cfg(destinations)
+
+
+def switch_tab_callback(target_tab: str) -> None:
+    if target_tab in TAB_LABELS:
+        st.session_state["main_tab"] = target_tab
+
+
+def _reset_catalog_page_callback() -> None:
+    st.session_state["cat_page_num"] = 1
+
+
+def _reset_catalog_province_callback() -> None:
+    st.session_state["cat_province"] = "Tất cả tỉnh thành"
+    st.session_state["cat_page_num"] = 1
+
+
+def _set_catalog_page_callback(target_page: int) -> None:
+    st.session_state["cat_page_num"] = max(1, int(target_page))
+
+
+def _on_preferences_dialog_dismiss() -> None:
+    st.session_state["active_dialog_open"] = False
+
+
+def prepare_mode_dialog_callback(mode_label: str, default_group: int, available_dests: List[str]) -> None:
+    """Chon che do (Solo/Couple/Family/Random), giu nguyen so thich cua nguoi dung va mo hop thoai."""
+    # Cap nhat ngay mode + quy mo mac dinh vao trip_cfg de card doi sang "Dang chon" tuc thi.
+    # Khong tu dong ghi de so thich (interest_tags), tranh ep nguoi di Solo phai chon leo nui.
+    st.session_state["trip_cfg"]["mode_label"] = mode_label
+    st.session_state["trip_cfg"]["group_size"] = default_group
+    _seed_dialog_from_trip_cfg(available_dests)
+    st.session_state["active_dialog_open"] = True
+
+
+def reopen_dialog_callback(available_dests: List[str]) -> None:
+    """Mo lai hop thoai chinh sua thiet lap tu Sidebar."""
+    _seed_dialog_from_trip_cfg(available_dests)
+    st.session_state["active_dialog_open"] = True
+
+
+def reset_trip_callback(available_dests: List[str]) -> None:
+    """Lam moi trang thai de tao chuyen di moi tu dau."""
+    default_dest = "Đà Nẵng" if "Đà Nẵng" in available_dests else (available_dests[0] if available_dests else "Đà Nẵng")
+    st.session_state["is_submitted"] = False
+    st.session_state["active_dialog_open"] = False
+    st.session_state["selected_places"] = {}
+    st.session_state["selected_restaurants"] = {}
+    st.session_state["rec_places"] = []
+    st.session_state["all_dest_places"] = []
+    st.session_state["safe_restaurants"] = []
+    st.session_state["restaurant_stats"] = {}
+    st.session_state["local_foods"] = []
+    st.session_state["multi_dest_results"] = {}
+    st.session_state["ranked_dest_cards"] = []
+    st.session_state["preview_dest"] = default_dest
+    st.session_state["last_params"] = {}
+    st.session_state["api_errors"] = {}
+    st.session_state["trip_cfg"]["destination"] = default_dest
+    st.session_state["trip_cfg"]["dest_scope"] = DEST_SCOPE_FIXED
+    st.session_state["trip_cfg"]["dest_candidates"] = []
+    st.session_state["trip_cfg"]["dest_region"] = REGION_FILTER_OPTIONS[0]
+    _seed_dialog_from_trip_cfg(available_dests)
+    reset_live_filters(int(st.session_state["trip_cfg"].get("max_meal_budget", 150000)))
+    st.session_state["main_tab"] = "Trang chủ"
+    st.toast("Đã làm mới phiên lập kế hoạch.")
+
+
+def _apply_preview_dest(dest_name: str) -> None:
+    """Nap ket qua da tai cua mot tinh trong Top goi y len giao dien xem truoc."""
+    bundle = st.session_state.get("multi_dest_results", {}).get(dest_name)
+    if not bundle:
+        return
+
+    st.session_state["preview_dest"] = dest_name
+    st.session_state["validated_context"] = bundle.get("validated_context")
+    st.session_state["rec_places"] = list(bundle.get("rec_places", []))
+    st.session_state["all_dest_places"] = list(bundle.get("all_dest_places", []))
+    st.session_state["safe_restaurants"] = list(bundle.get("safe_restaurants", []))
+    st.session_state["restaurant_stats"] = dict(bundle.get("restaurant_stats", {}))
+    st.session_state["local_foods"] = list(bundle.get("local_foods", []))
+    st.session_state["api_errors"] = dict(bundle.get("errors", {}))
+
+    if st.session_state.get("last_params"):
+        st.session_state["last_params"]["destination"] = dest_name
+    st.session_state["trip_cfg"]["destination"] = dest_name
+    meal_cap = int(st.session_state.get("last_params", {}).get("max_budget_per_meal", 150000))
+    reset_live_filters(meal_cap)
+
+
+def switch_preview_dest_callback(dest_name: str) -> None:
+    """Chuyen nhanh sang tinh khac trong danh sach goi y ngay tai Trang chu."""
+    _apply_preview_dest(dest_name)
+    st.session_state["place_only_selected"] = False
+    st.toast(f"Đang xem trước gợi ý tại {dest_name}.")
+
+
+def apply_preset_callback(preset: Dict[str, Any], available_dests: List[str]) -> None:
+    dest_target = preset["destination"]
+    if dest_target not in available_dests and available_dests:
+        dest_target = available_dests[0]
+    st.session_state["trip_cfg"] = {
+        "mode_label": preset["mode_label"],
+        "dest_scope": DEST_SCOPE_FIXED,
+        "destination": dest_target,
+        "dest_candidates": [],
+        "dest_region": REGION_FILTER_OPTIONS[0],
+        "interest_tags": [t for t in preset["tags"] if t in SUPPORTED_TAGS],
+        "user_text": "",
+        "duration": preset["duration"],
+        "budget": preset["budget"],
+        "top_k": int(st.session_state["trip_cfg"].get("top_k", 6)),
+        "group_size": preset["group_size"],
+        "allergen_tags": list(preset["allergens"]),
+        "custom_allergens": "",
+        "use_auto_budget": False,
+        "max_meal_budget": preset["meal_cap"],
+    }
+    _seed_dialog_from_trip_cfg(available_dests)
+    reset_live_filters(preset["meal_cap"])
+    st.session_state["active_dialog_open"] = False
+    st.session_state["auto_run_pending"] = True
+    st.session_state["main_tab"] = "Trang chủ"
+
+
+def restore_history_callback(history_item: Dict[str, Any], available_dests: List[str]) -> None:
+    hp = history_item["params"]
+    st.session_state["is_submitted"] = True
+    st.session_state["last_params"] = dict(hp)
+    st.session_state["parsed_tags"] = list(history_item["parsed_tags"])
+    st.session_state["parsed_from_text"] = list(history_item["parsed_from_text"])
+    st.session_state["excluded_from_text"] = list(history_item["excluded_from_text"])
+    st.session_state["tag_weights"] = dict(history_item["tag_weights"])
+    st.session_state["used_random_fallback"] = history_item["used_random_fallback"]
+    st.session_state["validated_context"] = history_item["validated_context"]
+    st.session_state["rec_places"] = list(history_item["rec_places"])
+    st.session_state["all_dest_places"] = list(history_item["all_dest_places"])
+    st.session_state["safe_restaurants"] = list(history_item["safe_restaurants"])
+    st.session_state["restaurant_stats"] = dict(history_item["restaurant_stats"])
+    st.session_state["local_foods"] = list(history_item["local_foods"])
+    st.session_state["multi_dest_results"] = dict(history_item.get("multi_dest_results", {}))
+    st.session_state["ranked_dest_cards"] = list(history_item.get("ranked_dest_cards", []))
+    st.session_state["api_errors"] = dict(history_item["api_errors"])
+
+    dest_val = hp.get("destination", "")
+    if dest_val not in available_dests and available_dests:
+        dest_val = available_dests[0]
+    st.session_state["preview_dest"] = str(history_item.get("preview_dest") or dest_val)
+    mode_lbl = hp.get("mode_label") if hp.get("mode_label") in MODE_OPTIONS else list(MODE_OPTIONS.keys())[0]
+    allergens_all = list(hp.get("allergens", []))
+    meal_cap_val = int(hp.get("max_budget_per_meal", 150000))
+    st.session_state["trip_cfg"] = {
+        "mode_label": mode_lbl,
+        "dest_scope": hp.get("dest_scope", DEST_SCOPE_FIXED),
+        "destination": dest_val,
+        "dest_candidates": list(hp.get("dest_candidates", [])),
+        "dest_region": hp.get("dest_region", REGION_FILTER_OPTIONS[0]),
+        "interest_tags": [t for t in history_item.get("parsed_tags", []) if t in SUPPORTED_TAGS],
+        "user_text": hp.get("user_text", ""),
+        "duration": int(hp.get("duration_days", 3)),
+        "budget": int(hp.get("total_budget", 6000000)),
+        "top_k": int(hp.get("top_k", 6)),
+        "group_size": int(hp.get("group_size", 4)),
+        "allergen_tags": [a for a in allergens_all if a in COMMON_ALLERGENS],
+        "custom_allergens": ", ".join(a for a in allergens_all if a not in COMMON_ALLERGENS),
+        "use_auto_budget": False,
+        "max_meal_budget": meal_cap_val,
+    }
+    _seed_dialog_from_trip_cfg(available_dests)
+    reset_live_filters(meal_cap_val)
+    st.session_state["main_tab"] = "Trang chủ"
+    st.toast(f"Đã khôi phục kế hoạch cho {dest_val}.")
+
+
+def toggle_place_selection(place: Dict[str, Any]) -> None:
+    p_id = str(place.get("id") or place.get("name", ""))
+    if p_id in st.session_state.selected_places:
+        del st.session_state.selected_places[p_id]
+        st.toast(f"Đã bỏ '{place.get('name')}' khỏi lịch trình.")
+    else:
+        st.session_state.selected_places[p_id] = place
+        st.toast(f"Đã thêm '{place.get('name')}' vào lịch trình.")
+
+
+def toggle_restaurant_selection(restaurant: Dict[str, Any]) -> None:
+    r_id = str(restaurant.get("id") or restaurant.get("name", ""))
+    if r_id in st.session_state.selected_restaurants:
+        del st.session_state.selected_restaurants[r_id]
+        st.toast(f"Đã bỏ '{restaurant.get('name')}' khỏi danh sách ẩm thực.")
+    else:
+        st.session_state.selected_restaurants[r_id] = restaurant
+        st.toast(f"Đã thêm '{restaurant.get('name')}' vào danh sách ẩm thực.")
+
+
+def select_top_recommendations_callback() -> None:
+    for rp in st.session_state.rec_places[:3]:
+        key = str(rp.get("id") or rp.get("name", ""))
+        if key:
+            st.session_state.selected_places[key] = rp
+    for rr in st.session_state.safe_restaurants[:2]:
+        key = str(rr.get("id") or rr.get("name", ""))
+        if key:
+            st.session_state.selected_restaurants[key] = rr
+    st.toast("Đã chọn nhanh tối đa 3 điểm tham quan và 2 quán ăn an toàn hàng đầu.")
+
+
+def clear_selections_callback() -> None:
+    st.session_state.selected_places = {}
+    st.session_state.selected_restaurants = {}
+    st.toast("Đã làm trống danh sách điểm đến và quán ăn đang chọn.")
+
+
+def _fetch_single_destination_bundle(
+    destination: str,
+    mode: str,
+    final_tags: List[str],
+    user_text: str,
+    duration_days: int,
+    total_budget: int,
+    top_k: int,
+    group_size: int,
+    combined_allergens: List[str],
+    max_budget_per_meal: int,
+) -> Dict[str, Any]:
+    """Goi tron bo API Backend (Module 1, Module 3, Module 2) cho mot tinh/thanh cu the."""
+    errors: Dict[str, str] = {}
+
+    val_res = validate_travel_input(
+        destination=destination,
+        mode=mode,
+        interests=final_tags,
+        budget=total_budget,
+        duration=duration_days,
+        allergies=combined_allergens,
+        user_text=user_text,
+    )
+    validated_context = val_res["data"] if val_res["success"] else None
+    if not val_res["success"]:
+        errors["input"] = val_res["error"]
+
+    rec_res = fetch_recommended_places(
+        destination=destination,
+        interests=final_tags,
+        mode=mode,
+        top_k=top_k,
+    )
+    rec_places = rec_res["data"] if rec_res["success"] else []
+    if not rec_res["success"]:
+        errors["places"] = rec_res["error"]
+
+    all_places_res = fetch_places_by_destination(destination=destination)
+    all_dest_places = all_places_res["data"] if all_places_res["success"] else []
+
+    safe_res = fetch_safe_restaurants(
+        destination=destination,
+        group_allergens=combined_allergens,
+        max_budget_per_person=max_budget_per_meal,
+        group_size=group_size,
+    )
+    if safe_res["success"]:
+        r_data = safe_res["data"]
+        safe_restaurants = r_data.get("safe_restaurants", [])
+        restaurant_stats = {
+            "total_candidates": r_data.get("total_candidates", 0),
+            "passed_count": r_data.get("passed_count", 0),
+            "pruned_unsafe_count": r_data.get("pruned_unsafe_count", 0),
+            "pruned_overbudget_count": r_data.get("pruned_overbudget_count", 0),
+        }
+    else:
+        safe_restaurants = []
+        restaurant_stats = {}
+        errors["restaurants"] = safe_res["error"]
+
+    foods_res = fetch_foods_by_destination(destination=destination)
+    local_foods = foods_res["data"] if foods_res["success"] else []
+
+    return {
+        "destination": destination,
+        "validated_context": validated_context,
+        "rec_places": rec_places,
+        "all_dest_places": all_dest_places,
+        "safe_restaurants": safe_restaurants,
+        "restaurant_stats": restaurant_stats,
+        "local_foods": local_foods,
+        "errors": errors,
+    }
+
+
+def _resolve_target_destinations(
+    dest_scope: str,
+    destination: str,
+    dest_candidates: Optional[List[str]],
+    dest_region: str,
+    available_dests: List[str],
+    final_tags: List[str],
+    mode: str,
+) -> tuple[List[str], List[Dict[str, Any]]]:
+    """Xac dinh danh sach 1 den 3 tinh can lay du lieu tuy theo cach nguoi dung chon diem den."""
+    mode_weights = MODE_TAG_WEIGHT.get(mode, {})
+
+    if dest_scope == DEST_SCOPE_MULTI:
+        clean_candidates: List[str] = []
+        for cand in (dest_candidates or []):
+            if cand and cand not in clean_candidates:
+                clean_candidates.append(cand)
+        clean_candidates = clean_candidates[:3] or [destination]
+        ranked_cards = rank_candidate_destinations(
+            candidate_destinations=clean_candidates,
+            interests=final_tags,
+            mode_weights=mode_weights,
+            top_n=len(clean_candidates),
+        )
+        ordered = [c["destination"] for c in ranked_cards] or clean_candidates
+        return ordered, ranked_cards
+
+    if dest_scope == DEST_SCOPE_AUTO:
+        pool = get_destinations_by_region(dest_region, available_dests)
+        ranked_cards = rank_candidate_destinations(
+            candidate_destinations=pool,
+            interests=final_tags,
+            mode_weights=mode_weights,
+            top_n=3,
+        )
+        ordered = [c["destination"] for c in ranked_cards] or [destination]
+        return ordered, ranked_cards
+
+    return [destination], []
+
+
+def execute_travel_pipeline(
+    destination: str,
+    mode: str,
+    selected_mode_label: str,
+    selected_tags: List[str],
+    user_text: str,
+    duration_days: int,
+    total_budget: int,
+    top_k: int,
+    group_size: int,
+    group_allergens: List[str],
+    custom_allergens_text: str,
+    max_budget_per_meal: int,
+    dest_scope: str = DEST_SCOPE_FIXED,
+    dest_candidates: Optional[List[str]] = None,
+    dest_region: str = REGION_FILTER_OPTIONS[0],
+    available_dests: Optional[List[str]] = None,
+) -> None:
+    """Chay luong tich hop Module 1 -> Module 3 -> Module 2 (1 tinh hoac Top 3 goi y) va luu lich su."""
+    if count_words(user_text) > 30:
+        st.sidebar.error("Mô tả mong muốn vượt quá 30 từ. Vui lòng rút gọn trước khi gửi.")
+        return
+
+    final_tags, new_from_text, excluded_from_text = parse_user_preferences(selected_tags, user_text)
+    used_random_fallback = False
+    if not final_tags:
+        if mode == "random":
+            final_tags = [t for t in RANDOM_DISCOVERY_TAGS if t not in excluded_from_text] or ["thiên nhiên"]
+            used_random_fallback = True
+        else:
+            st.sidebar.warning(
+                "Vui lòng chọn ít nhất một nhãn sở thích hoặc nhập mong muốn bằng văn bản "
+                "(hoặc chọn chế độ 'Để AI tự do lựa chọn')."
+            )
+            return
+
+    combined_allergens: List[str] = list(group_allergens)
+    if custom_allergens_text.strip():
+        for raw_item in custom_allergens_text.split(","):
+            clean_item = raw_item.strip()
+            if clean_item and clean_item not in combined_allergens:
+                combined_allergens.append(clean_item)
+
+    dest_pool = available_dests or get_offline_destinations()
+    target_dests, ranked_cards = _resolve_target_destinations(
+        dest_scope=dest_scope,
+        destination=destination,
+        dest_candidates=dest_candidates,
+        dest_region=dest_region,
+        available_dests=dest_pool,
+        final_tags=final_tags,
+        mode=mode,
+    )
+
+    multi_results: Dict[str, Dict[str, Any]] = {}
+    spinner_msg = (
+        "Đang phân tích sở thích, gợi ý điểm đến và kiểm định thực đơn an toàn..."
+        if len(target_dests) == 1
+        else f"Đang chấm điểm & kiểm định an toàn cho Top {len(target_dests)} điểm đến phù hợp..."
+    )
+    with st.spinner(spinner_msg):
+        for cand_dest in target_dests:
+            multi_results[cand_dest] = _fetch_single_destination_bundle(
+                destination=cand_dest,
+                mode=mode,
+                final_tags=final_tags,
+                user_text=user_text,
+                duration_days=duration_days,
+                total_budget=total_budget,
+                top_k=top_k,
+                group_size=group_size,
+                combined_allergens=combined_allergens,
+                max_budget_per_meal=max_budget_per_meal,
+            )
+
+    primary_dest = target_dests[0]
+    st.session_state.is_submitted = True
+    st.session_state.parsed_tags = final_tags
+    st.session_state.parsed_from_text = new_from_text
+    st.session_state.excluded_from_text = excluded_from_text
+    st.session_state.tag_weights = calculate_tag_weights(mode, final_tags)
+    st.session_state.used_random_fallback = used_random_fallback
+    st.session_state.multi_dest_results = multi_results
+    st.session_state.ranked_dest_cards = ranked_cards
+    st.session_state.last_params = {
+        "destination": primary_dest,
+        "dest_scope": dest_scope,
+        "dest_candidates": list(dest_candidates or []),
+        "dest_region": dest_region,
+        "mode": mode,
+        "mode_label": selected_mode_label,
+        "duration_days": duration_days,
+        "total_budget": total_budget,
+        "group_size": group_size,
+        "allergens": combined_allergens,
+        "max_budget_per_meal": max_budget_per_meal,
+        "user_text": user_text,
+        "top_k": top_k,
+    }
+    _apply_preview_dest(primary_dest)
+
+    history_entry = {
+        "timestamp": datetime.now().strftime("%H:%M:%S - %d/%m/%Y"),
+        "params": dict(st.session_state.last_params),
+        "parsed_tags": list(final_tags),
+        "parsed_from_text": list(new_from_text),
+        "excluded_from_text": list(excluded_from_text),
+        "tag_weights": dict(st.session_state.tag_weights),
+        "used_random_fallback": used_random_fallback,
+        "validated_context": st.session_state.validated_context,
+        "rec_places": list(st.session_state.rec_places),
+        "all_dest_places": list(st.session_state.all_dest_places),
+        "safe_restaurants": list(st.session_state.safe_restaurants),
+        "restaurant_stats": dict(st.session_state.restaurant_stats),
+        "local_foods": list(st.session_state.local_foods),
+        "multi_dest_results": dict(multi_results),
+        "ranked_dest_cards": list(ranked_cards),
+        "preview_dest": primary_dest,
+        "api_errors": dict(st.session_state.api_errors),
+    }
+    st.session_state.trip_history.insert(0, history_entry)
+    st.session_state.trip_history = st.session_state.trip_history[:10]
 
 
 # ==============================================================================
-# MODAL DIALOG: HO SO Y TE CHI TIET NHA HANG (MODULE 2)
+# MODAL DIALOGS (CHI TIET DIA DIEM & HO SO AN TOAN Y TE)
 # ==============================================================================
-@st.dialog("Ho so an toan y te & Kiem soat di ung chi tiet", width="large")
-def show_medical_dossier_dialog(restaurant: Dict[str, Any]):
-    name = restaurant.get("name", "Nha hang")
-    address = restaurant.get("address", "")
+@st.dialog("Chi tiết điểm đến tham quan", width="large")
+def show_place_detail_dialog(place: Dict[str, Any], tech_mode: bool = False) -> None:
+    p_id = str(place.get("id") or place.get("poi_id") or "")
+    name = place.get("name", "Điểm đến tham quan")
+    dest = place.get("destination", "Việt Nam")
+    meta = get_place_metadata(poi_id=p_id, name=name)
+
+    rating = place.get("rating") or meta.get("rating", 0)
+    category = str(place.get("category") or meta.get("category") or "sightseeing")
+    score = place.get("score")
+    matched_tags = place.get("matched_tags", [])
+    tags = place.get("tags") or meta.get("tags", [])
+    desc = (
+        place.get("description")
+        or meta.get("description")
+        or place.get("subtitle")
+        or "Thông tin mô tả đang được cập nhật."
+    )
+    ref_context = place.get("reference_context") or meta.get("reference_context", "")
+
+    _, active_img = get_place_image(
+        name=name,
+        destination=dest,
+        poi_id=p_id,
+        remote_url=place.get("image_url") or place.get("image", ""),
+    )
+
+    col_img, col_info = st.columns([46, 54], gap="large")
+    with col_img:
+        if active_img:
+            st.image(active_img, caption=f"{name} ({dest})", width="stretch")
+        safe_id = html.escape(p_id or "N/A")
+        safe_dest = html.escape(str(dest))
+        safe_cat = html.escape(category)
+        meta_lines = [
+            "<div class='tm-meta-box'>",
+            f"<strong>Tỉnh / Thành phố:</strong> {safe_dest}<br/>",
+            f"<strong>Phân loại:</strong> {safe_cat}<br/>",
+            f"<strong>Đánh giá thực khách:</strong> {html.escape(_format_rating_label(rating))}",
+        ]
+        if tech_mode:
+            meta_lines.append(f"<br/><strong>Mã định danh POI:</strong> <code>{safe_id}</code>")
+        meta_lines.append("</div>")
+        st.markdown("".join(meta_lines), unsafe_allow_html=True)
+
+    with col_info:
+        if score is not None:
+            score_label = (
+                f"ĐIỂM AI (COSINE): {score * 100:.1f}%"
+                if tech_mode
+                else f"Độ phù hợp: {score * 100:.0f}%"
+            )
+            st.badge(score_label, color="blue")
+            st.progress(min(max(float(score), 0.0), 1.0))
+
+        st.markdown(f"### {name}")
+        st.markdown("#### Tổng quan trải nghiệm")
+        st.write(desc)
+
+        if ref_context and len(ref_context) > 20:
+            st.markdown("#### Bối cảnh văn hóa & lịch sử")
+            st.info(ref_context)
+
+        if matched_tags:
+            st.markdown("#### Lý do phù hợp với lựa chọn của bạn")
+            with st.container(horizontal=True, wrap=True):
+                for t in matched_tags:
+                    st.badge(TAG_DISPLAY_LABELS.get(t, t), color="green")
+
+        other_tags = [t for t in tags if t not in matched_tags]
+        if other_tags:
+            st.markdown("#### Đặc trưng khác của điểm đến")
+            with st.container(horizontal=True, wrap=True):
+                for t in other_tags[:8]:
+                    st.badge(TAG_DISPLAY_LABELS.get(t, t), color="gray")
+
+    st.divider()
+    is_sel = (p_id or name) in st.session_state.selected_places
+    btn_label = f"Bỏ chọn '{name}' khỏi lịch trình" if is_sel else f"Chọn '{name}' vào lịch trình"
+    if st.button(btn_label, key=f"dlg_place_sel_{p_id or name}", type="primary", width="stretch"):
+        toggle_place_selection(place)
+        st.rerun()
+
+
+@st.dialog("Hồ sơ Kiểm định An toàn Ẩm thực & Thực đơn", width="large")
+def show_medical_dossier_dialog(restaurant: Dict[str, Any], tech_mode: bool = False) -> None:
+    r_id = str(restaurant.get("id", ""))
+    name = restaurant.get("name", "Nhà hàng")
+    address = restaurant.get("address", "Đang cập nhật địa chỉ")
     rating = restaurant.get("rating", 4.5)
     cost = restaurant.get("avg_cost_per_person", 0)
-    risk = restaurant.get("cross_contamination_risk", "medium").upper()
+    is_100 = restaurant.get("is_100_percent_safe", False)
     warning = restaurant.get("warning_note", "")
-    source = restaurant.get("source", "Cong TT Du lich & Am thuc")
+    source = restaurant.get("source", "") or "Cổng thông tin Du lịch & Ẩm thực địa phương"
     safe_dishes = restaurant.get("safe_dishes", [])
     unsafe_dishes = restaurant.get("unsafe_dishes", [])
 
-    st.markdown(f"### {name}")
-    st.markdown(f"**Dia chi:** {address} | **Danh gia:** ★ {rating}/5.0 | **Chi phi uoc tinh:** {cost:,} VND / nguoi")
-    st.markdown(f"**Nguon kiem chung thuc te:** {source}")
-    st.markdown("---")
+    if is_100:
+        st.badge("100% AN TOÀN Y TẾ", color="green")
+    else:
+        st.badge("AN TOÀN CÓ ĐIỀU KIỆN", color="orange")
 
-    c_risk, c_safe, c_unsafe = st.columns(3)
-    with c_risk:
-        st.metric("Nguy co nhiem cheo", risk)
+    st.markdown(f"### {name}")
+    st.markdown(
+        f"**Địa chỉ:** {address} | **Đánh giá:** {rating} / 5.0 | **Chi phí ước tính:** {cost:,} VNĐ / người"
+    )
+    if tech_mode:
+        st.caption(f"Nguồn dữ liệu kiểm chứng (Module 2): {source} | Mã nhà hàng: {r_id or 'N/A'}")
+    else:
+        st.caption(f"Nguồn tham khảo: {source}")
+    st.divider()
+
+    c_cost, c_safe, c_unsafe = st.columns(3)
+    with c_cost:
+        st.metric("Chi phí bình quân", f"{cost:,} VNĐ", border=True)
     with c_safe:
-        st.metric("Mon an toan de xuat", f"{len(safe_dishes)} mon")
+        st.metric("Món an toàn đề xuất", f"{len(safe_dishes)} món", border=True)
     with c_unsafe:
-        st.metric("Mon can kieng cu", f"{len(unsafe_dishes)} mon")
+        st.metric("Món cần kiêng cữ", f"{len(unsafe_dishes)} món", border=True)
 
     if warning:
-        st.markdown(f'<div class="warning-box"><strong>Luu y y te:</strong> {warning}</div>', unsafe_allow_html=True)
+        st.warning(f"Lưu ý an toàn thực phẩm: {warning}")
 
     col_l, col_r = st.columns(2)
     with col_l:
-        st.markdown("#### Danh sach mon an toan de xuat")
-        for d in safe_dishes:
-            st.markdown(f"• **{d.get('dish_name')}** — `{d.get('price', 0):,} VND`")
+        st.markdown("#### Thực đơn an toàn (Có thể gọi món)")
+        if safe_dishes:
+            for d in safe_dishes:
+                st.markdown(f"- **{d.get('dish_name')}** — `{d.get('price', 0):,} VNĐ`")
+        else:
+            st.write("Không có món an toàn được ghi nhận.")
+
     with col_r:
-        st.markdown("#### Mon can kieng cu (Co chua di ung)")
+        st.markdown("#### Món cần tránh (Chứa chất gây dị ứng)")
         if unsafe_dishes:
             for d in unsafe_dishes:
                 raw_matched = d.get("matched_allergens", [])
-                matched_str = f"chua: {', '.join(raw_matched)}" if raw_matched else "chua thanh phan di ung cua doan"
-                st.markdown(f"• <span style='color: #b91c1c; font-weight: 600;'>{d.get('dish_name')}</span> — `{d.get('price', 0):,} VND`<br/><span style='font-size: 0.8rem; color: #dc2626; margin-left: 12px;'>-> {matched_str}</span>", unsafe_allow_html=True)
+                matched_str = (
+                    f"chứa: {', '.join(raw_matched)}"
+                    if raw_matched
+                    else "chứa thành phần dị ứng của đoàn"
+                )
+                reason_txt = d.get("reason") or ""
+                st.markdown(
+                    f"- **{d.get('dish_name')}** (`{d.get('price', 0):,} VNĐ`) — *{matched_str}*"
+                )
+                if reason_txt:
+                    st.caption(f"  Chi tiết: {reason_txt}")
         else:
-            st.info("Thuc don khong co mon nao xung dot voi di ung cua doan.")
+            st.info("Thực đơn hoàn toàn không xung đột với danh mục dị ứng của đoàn.")
+
+    st.divider()
+    is_sel = (r_id or name) in st.session_state.selected_restaurants
+    btn_txt = f"Bỏ chọn '{name}'" if is_sel else f"Chọn '{name}' cho lịch trình đoàn"
+    if st.button(btn_txt, key=f"dlg_rest_sel_{r_id or name}", type="primary", width="stretch"):
+        toggle_restaurant_selection(restaurant)
+        st.rerun()
 
 
 # ==============================================================================
-# SIDEBAR: THU THAP THONG TIN TONG HOP (MODULE 1 & MODULE 2)
+# HAM HIEN THI CHI TIET TUNG PHAN GIAO DIEN
 # ==============================================================================
-with st.sidebar:
-    st.markdown("## THONG TIN CHUYEN DI")
-    st.caption("He thong tich hop da che do & bao ve y te")
+def render_hero_banner(dest: str, tech_mode: bool, rec_places: List[Dict[str, Any]]) -> None:
+    """Ve banner diem den bang anh thuc te co scrim toi chuan tuong phan."""
+    remote_hint = ""
+    poi_hint = ""
+    place_hint = ""
+    if rec_places:
+        poi_hint = str(rec_places[0].get("id", ""))
+        place_hint = str(rec_places[0].get("name", ""))
+        remote_hint = str(rec_places[0].get("image_url") or rec_places[0].get("image", ""))
+    _, hero_src = get_place_image(name=place_hint, destination=dest, poi_id=poi_hint, remote_url=remote_hint)
 
-    # 1. Che do du lich (Module 1)
+    safe_dest = html.escape(dest)
+    if tech_mode:
+        eyebrow = "TRAVELMATE AI · PIPELINE TÍCH HỢP MODULE 1 + 2 + 3"
+        subtitle = (
+            "Chuẩn hóa ngữ cảnh theo chế độ (Module 1), chấm điểm Weighted Cosine Similarity (Module 3) "
+            "và cắt tỉa an toàn y tế cùng trần ngân sách (Module 2)."
+        )
+    else:
+        eyebrow = "TRAVELMATE AI · TRỢ LÝ DU LỊCH & AN TOÀN ẨM THỰC"
+        subtitle = (
+            "Gợi ý điểm tham quan phù hợp với phong cách chuyến đi kết hợp kiểm định thực đơn "
+            "tránh dị ứng thực phẩm và giữ trọn ngân sách cho cả đoàn."
+        )
+
+    img_tag = (
+        f"<img src='{html.escape(hero_src)}' onerror=\"this.style.display='none';\" alt='{safe_dest}' />"
+        if hero_src
+        else ""
+    )
+    hero_html = (
+        f"<div class='tm-hero'>{img_tag}"
+        f"<div class='tm-hero-scrim'>"
+        f"<div class='tm-hero-eyebrow'>{eyebrow}</div>"
+        f"<div class='tm-hero-title' role='heading' aria-level='1'>Kế hoạch du lịch thông minh: {safe_dest}</div>"
+        f"<p class='tm-hero-sub'>{html.escape(subtitle)}</p>"
+        f"</div></div>"
+    )
+    st.markdown(hero_html, unsafe_allow_html=True)
+
+
+def render_questionnaire_fields(
+    destinations: List[str],
+    tech_mode: bool,
+) -> Dict[str, Any]:
+    """Bo cau hoi thiet lap chuyen di day du ben trong hop thoai chon che do."""
+    prefix = "dlg"
+    st.markdown(
+        "#### 1. Ngữ cảnh & Sở thích (Module 1)"
+        if tech_mode
+        else "#### 1. Phong cách & Sở thích chuyến đi"
+    )
+
     selected_mode_label = st.selectbox(
-        "Ban di du lich voi ai?",
+        "Chế độ du lịch",
         options=list(MODE_OPTIONS.keys()),
-        index=0
+        key=f"{prefix}_mode_label",
     )
     mode = MODE_OPTIONS[selected_mode_label]
+    if tech_mode:
+        st.caption(f"{MODE_DESCRIPTIONS[mode]} {format_mode_weights_summary(mode)}")
+    else:
+        st.caption(MODE_DESCRIPTIONS[mode])
 
-    # 2. So thich chuyen di (Module 1 & 3)
-    hobby_selected = st.multiselect(
-        "So thich & Phong cach chuyen di",
-        options=list(HOBBY_TAGS.keys()),
-        default=["Ngắm cảnh thiên nhiên", "Hải sản tươi sống"]
+    fallback_dest = st.session_state["trip_cfg"].get("destination", "Đà Nẵng")
+    if fallback_dest not in destinations and destinations:
+        fallback_dest = destinations[0]
+
+    if st.session_state.get(f"{prefix}_dest_scope") not in DEST_SCOPE_OPTIONS:
+        st.session_state[f"{prefix}_dest_scope"] = st.session_state["trip_cfg"].get("dest_scope", DEST_SCOPE_FIXED)
+    if st.session_state.get(f"{prefix}_dest_scope") not in DEST_SCOPE_OPTIONS:
+        st.session_state[f"{prefix}_dest_scope"] = DEST_SCOPE_FIXED
+
+    dest_scope = st.segmented_control(
+        "Cách chọn điểm đến",
+        options=DEST_SCOPE_OPTIONS,
+        key=f"{prefix}_dest_scope",
+        help="Chốt 1 tỉnh cố định, so sánh tối đa 3 tỉnh, hoặc để AI tự chấm điểm cả vùng để gợi ý Top 3.",
+    ) or DEST_SCOPE_FIXED
+
+    dest_candidates: List[str] = []
+    dest_region: str = st.session_state["trip_cfg"].get("dest_region", REGION_FILTER_OPTIONS[0])
+    if dest_region not in REGION_FILTER_OPTIONS:
+        dest_region = REGION_FILTER_OPTIONS[0]
+
+    if dest_scope == DEST_SCOPE_FIXED:
+        if f"{prefix}_destination" not in st.session_state or st.session_state[f"{prefix}_destination"] not in destinations:
+            st.session_state[f"{prefix}_destination"] = fallback_dest
+        destination = st.selectbox(
+            "Tỉnh / Thành phố dự kiến",
+            options=destinations,
+            key=f"{prefix}_destination",
+        )
+    elif dest_scope == DEST_SCOPE_MULTI:
+        if f"{prefix}_dest_candidates" not in st.session_state:
+            saved_cands = [d for d in st.session_state["trip_cfg"].get("dest_candidates", []) if d in destinations][:3]
+            st.session_state[f"{prefix}_dest_candidates"] = saved_cands
+        dest_candidates = st.multiselect(
+            "Chọn tối đa 3 tỉnh / thành phố muốn so sánh",
+            options=destinations,
+            max_selections=3,
+            key=f"{prefix}_dest_candidates",
+            help="Hệ thống sẽ chấm điểm và tạo bảng chuyển xem nhanh giữa các tỉnh bạn chọn.",
+        )
+        destination = dest_candidates[0] if dest_candidates else fallback_dest
+    else:
+        if st.session_state.get(f"{prefix}_dest_region") not in REGION_FILTER_OPTIONS:
+            st.session_state[f"{prefix}_dest_region"] = dest_region
+        dest_region = st.selectbox(
+            "Khu vực muốn AI tìm kiếm",
+            options=REGION_FILTER_OPTIONS,
+            key=f"{prefix}_dest_region",
+            help="AI sẽ lọc theo vùng miền và xếp hạng Top 3 tỉnh hợp sở thích nhất.",
+        )
+        destination = fallback_dest
+
+    selected_tags = st.multiselect(
+        "Sở thích & Trải nghiệm (21 nhãn chuẩn)" if tech_mode else "Sở thích & Trải nghiệm mong muốn",
+        options=SUPPORTED_TAGS,
+        format_func=lambda tag: TAG_DISPLAY_LABELS.get(tag, tag),
+        key=f"{prefix}_interest_tags",
+        on_change=_sync_quick_groups_from_interests,
+        help="Chọn từ danh mục 21 nhãn du lịch chuẩn để AI xếp hạng điểm đến phù hợp nhất.",
     )
 
-    # 3. Diem den khao sat
-    destinations_list = load_destinations()
-    default_dest_idx = destinations_list.index("Đà Nẵng") if "Đà Nẵng" in destinations_list else 0
-    destination = st.selectbox(
-        "Thanh pho / Tinh thanh muon den",
-        options=destinations_list,
-        index=default_dest_idx
-    )
+    with st.expander("Chọn nhanh theo nhóm chủ đề (21 nhãn)", expanded=False):
+        for g_idx, (group_name, group_tags) in enumerate(GROUP_TAG_LIST):
+            st.pills(
+                group_name,
+                options=group_tags,
+                selection_mode="multi",
+                format_func=lambda tag: TAG_DISPLAY_LABELS.get(tag, tag),
+                key=f"{prefix}_quick_group_{g_idx}",
+                on_change=_sync_interests_from_quick_group,
+                args=(g_idx, group_tags),
+            )
 
-    # 4. Thoi gian va Tong ngan sach
-    col_day, col_bud = st.columns(2)
+    user_text = st.text_input(
+        "Mô tả thêm mong muốn (tối đa 30 từ)",
+        placeholder="VD: đi biển ăn hải sản nhưng không thích leo núi",
+        key=f"{prefix}_user_text",
+        help="Tự động nhận diện từ khóa đồng nghĩa và loại trừ ý định có cụm 'không thích / ghét'.",
+    )
+    word_count = count_words(user_text)
+    if word_count > 30:
+        st.error(f"Mô tả hiện có {word_count}/30 từ (vượt giới hạn 30 từ).")
+    elif word_count > 0:
+        st.caption(f"Độ dài mô tả: {word_count}/30 từ.")
+
+    if dest_scope == DEST_SCOPE_AUTO:
+        region_pool = get_destinations_by_region(dest_region, destinations)
+        preview_tags, _, _ = parse_user_preferences(selected_tags, user_text)
+        if not preview_tags and mode == "random":
+            preview_tags = list(RANDOM_DISCOVERY_TAGS)
+        preview_ranked = rank_candidate_destinations(
+            candidate_destinations=region_pool,
+            interests=preview_tags,
+            mode_weights=MODE_TAG_WEIGHT.get(mode, {}),
+            top_n=3,
+        )
+        if preview_ranked:
+            preview_summary = " · ".join(
+                f"{item['destination']} ({item['score'] * 100:.0f}%)"
+                for item in preview_ranked
+            )
+            st.info(
+                f"Xem trước Top 3 tỉnh gợi ý ({len(region_pool)} tỉnh thuộc {dest_region}): "
+                f"{preview_summary}"
+            )
+            destination = preview_ranked[0]["destination"]
+
+    col_day, col_bud = st.columns([4, 6])
     with col_day:
-        duration_days = st.number_input("Thoi gian (Ngay)", min_value=1, max_value=14, value=3, step=1)
+        duration_days = st.number_input(
+            "Số ngày đi",
+            min_value=1,
+            max_value=30,
+            step=1,
+            key=f"{prefix}_duration",
+        )
     with col_bud:
-        total_budget = st.number_input("Tong ngan sach (VND)", min_value=500000, max_value=100000000, value=6000000, step=500000)
+        total_budget = st.number_input(
+            "Tổng ngân sách (VNĐ)",
+            min_value=100000,
+            max_value=100000000,
+            step=500000,
+            key=f"{prefix}_budget",
+        )
 
-    st.markdown("---")
+    st.divider()
+    st.markdown(
+        "#### 2. An toàn Y tế & Ngân sách (Module 2)"
+        if tech_mode
+        else "#### 2. Bảo vệ Dị ứng & Chi phí ăn uống"
+    )
 
-    # 5. Khai bao an toan y te & Di ung thuc pham (Module 2)
-    st.markdown("## AN TOAN Y TE & AM THUC")
-    st.caption("Module 2: Hard Pruning loai bo mon nguy hiem")
-
-    group_size = st.number_input("Quy mo doan (So nguoi)", min_value=1, max_value=30, value=4, step=1)
+    group_size = st.number_input(
+        "Quy mô đoàn (số người)",
+        min_value=1,
+        max_value=50,
+        step=1,
+        key=f"{prefix}_group_size",
+    )
 
     group_allergens = st.multiselect(
-        "Khai bao di ung thuc pham cua doan",
+        "Chất gây dị ứng cần tránh",
         options=COMMON_ALLERGENS,
-        default=["tôm"]
+        key=f"{prefix}_allergen_tags",
     )
+    if group_allergens:
+        with st.container(horizontal=True, wrap=True):
+            for alg in group_allergens:
+                st.badge(f"Cảnh báo dị ứng: {alg}", color="red")
 
-    # Tinh toan tran ngan sach cho 1 bua an / nguoi
-    auto_max_budget = int(total_budget / (group_size * duration_days * 2.5))
-    max_budget_per_meal = st.number_input(
-        "Tran ngan sach / nguoi / bua (VND)",
-        min_value=30000,
-        max_value=2000000,
-        value=max(auto_max_budget, 100000),
-        step=10000
+    suggested_meal_budget = max(
+        30000,
+        int(round(total_budget / (max(1, group_size) * max(1, duration_days) * 2.5), -3)),
     )
-
-    st.markdown("<br/>", unsafe_allow_html=True)
-
-    # Nút submit chính thức của nhóm
-    submit_button = st.button("TAO LICH TRINH & GOI Y AN TOAN", type="primary", use_container_width=True)
-
-
-# ==============================================================================
-# XU LY LOGIC KHI NGUOI DUNG BAM NUT XAC NHAN
-# ==============================================================================
-if submit_button:
-    st.session_state.is_submitted = True
-    st.session_state.destination = destination
-    st.session_state.mode = mode
-    st.session_state.duration_days = duration_days
-    st.session_state.total_budget = total_budget
-    st.session_state.group_size = group_size
-    st.session_state.group_allergens = group_allergens
-    st.session_state.max_budget_per_meal = max_budget_per_meal
-
-    mapped_interests = [HOBBY_TAGS[h] for h in hobby_selected if h in HOBBY_TAGS]
-    if not mapped_interests:
-        mapped_interests = ["thiên nhiên"]
-
-    with st.spinner("TravelMate AI dang phan tich du lieu & cat tia an toan y te..."):
-        # 1. Goi Module 3: Recommendation Engine cho dia diem tham quan
-        rec_res = fetch_recommended_places(
-            destination=destination,
-            interests=mapped_interests,
-            mode=mode,
-            top_k=6
-        )
-        if rec_res.get("success"):
-            st.session_state.rec_places = rec_res.get("data", [])
-        else:
-            st.session_state.rec_places = []
-
-        # 2. Goi Module 2: Hard Pruning Engine cho quan an an toan
-        safe_res = fetch_safe_restaurants(
-            destination=destination,
-            group_allergens=group_allergens,
-            max_budget_per_person=max_budget_per_meal,
-            group_size=group_size
-        )
-        if safe_res.get("success"):
-            data = safe_res.get("data", {})
-            st.session_state.safe_restaurants = data.get("safe_restaurants", [])
-            st.session_state.restaurant_stats = {
-                "total_candidates": data.get("total_candidates", 0),
-                "passed_count": data.get("passed_count", 0),
-                "pruned_unsafe_count": data.get("pruned_unsafe_count", 0),
-                "pruned_overbudget_count": data.get("pruned_overbudget_count", 0),
-            }
-        else:
-            st.session_state.safe_restaurants = []
-            st.session_state.restaurant_stats = {}
-
-
-# ==============================================================================
-# KHUNG GIAO DIEN CHINH CUA NHOM (3 TABS CHUAN)
-# ==============================================================================
-tab_home, tab_schedule, tab_history = st.tabs(["TRANG CHU", "LICH TRINH CHI TIET", "LICH SU CHUYEN DI"])
-
-
-# ------------------------------------------------------------------------------
-# TAB 1: TRANG CHU (TICH HOP DIA DIEM & QUAN AN AN TOAN)
-# ------------------------------------------------------------------------------
-with tab_home:
-    # Hero Banner chung của ứng dụng
-    st.markdown(f"""
-    <div class="hero-banner">
-        <div class="hero-tag">HE THONG DU LICH THONG MINH & Y TE - TRAVELMATE AI</div>
-        <div class="hero-title">Ke Hoach Du Lich Toan Dien: {destination.upper()}</div>
-        <div class="hero-subtitle">
-            Ket hop thong minh giua thuat toan goi y dia diem ca nhan hoa (Module 3) va co che loc an toan y te phong ngua di ung thuc pham tuyet doi (Module 2).
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    if not st.session_state.is_submitted:
-        st.info(
-            "Chao mung ban den voi TravelMate AI! Vui long thiet lap thong tin chuyen di, "
-            "so thich va danh muc di ung o thanh ben trai, sau do bam 'TAO LICH TRINH & GOI Y AN TOAN' de nhan ket qua."
-        )
+    use_auto_budget = st.checkbox(
+        f"Tự động tính trần bữa ăn (~{suggested_meal_budget:,} VNĐ)",
+        key=f"{prefix}_use_auto_budget",
+    )
+    if use_auto_budget:
+        max_budget_per_meal = suggested_meal_budget
+        st.caption(f"Trần chi phí bữa ăn: {max_budget_per_meal:,} VNĐ / người.")
     else:
-        # Thanh tóm tắt thông số chuyến đi
-        allergens_display = ", ".join(group_allergens) if group_allergens else "Khong co di ung"
-        st.markdown(f"""
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;">
-            <span style="font-family: 'Space Mono', monospace; font-size: 0.75rem; color: #64748b; text-transform: uppercase;">
-                THONG SO THUC THI:
-            </span>
-            <span style="font-size: 0.9rem; color: #1e293b; margin-left: 8px;">
-                Diem den: <strong>{destination}</strong> | Che do: <strong>{mode.upper()}</strong> | Doan: <strong>{group_size} nguoi</strong> | Tran bua an: <strong>{max_budget_per_meal:,} VND</strong> | Phong ngua di ung: <strong style="color: #b91c1c;">{allergens_display}</strong>
-            </span>
-        </div>
-        """, unsafe_allow_html=True)
+        max_budget_per_meal = st.number_input(
+            "Trần chi phí / người / bữa (VNĐ)",
+            min_value=30000,
+            max_value=2000000,
+            step=10000,
+            key=f"{prefix}_max_meal_budget",
+            help="Các quán có chi phí bình quân cao hơn mức này sẽ được tự động loại trừ.",
+        )
 
-        # PHAN 1: DIA DIEM THAM QUAN DO AI GOI Y (MODULE 3)
-        st.markdown('<div class="section-caption">MODULE 3 - AI RECOMMENDATION ENGINE</div>', unsafe_allow_html=True)
-        st.markdown('<div class="section-title">Dia Diem Tham Quan Phu Hop Voi Ban</div>', unsafe_allow_html=True)
+    with st.expander("Tùy chọn mở rộng", expanded=False):
+        custom_allergens_text = st.text_input(
+            "Dị ứng bổ sung (cách nhau dấu phẩy)",
+            placeholder="VD: mực, ghẹ, hột vịt",
+            key=f"{prefix}_custom_allergens",
+        )
+        top_k = st.slider(
+            "Số địa điểm gợi ý tối đa",
+            min_value=3,
+            max_value=15,
+            step=1,
+            key=f"{prefix}_top_k",
+        )
 
-        rec_places = st.session_state.rec_places
-        if not rec_places:
-            st.warning("Khong tim thay dia diem phu hop voi so thich nay. Ban hay thu chon them so thich khac nhe!")
+    return {
+        "mode_label": selected_mode_label,
+        "mode": mode,
+        "dest_scope": dest_scope,
+        "destination": destination,
+        "dest_candidates": list(dest_candidates),
+        "dest_region": dest_region,
+        "selected_tags": selected_tags,
+        "user_text": user_text,
+        "word_count": word_count,
+        "duration_days": int(duration_days),
+        "total_budget": int(total_budget),
+        "group_size": int(group_size),
+        "group_allergens": group_allergens,
+        "use_auto_budget": bool(use_auto_budget),
+        "max_budget_per_meal": int(max_budget_per_meal),
+        "custom_allergens_text": custom_allergens_text,
+        "top_k": int(top_k),
+    }
+
+
+@st.dialog(
+    "Bảng câu hỏi hành trình & An toàn ẩm thực",
+    width="large",
+    on_dismiss=_on_preferences_dialog_dismiss,
+)
+def show_preferences_dialog(destinations: List[str]) -> None:
+    active_tech = bool(st.session_state.get("sb_tech_mode", False))
+    vals = render_questionnaire_fields(destinations=destinations, tech_mode=active_tech)
+    st.divider()
+    if st.button("Tìm gợi ý & Lọc an toàn", key="dlg_submit_btn", type="primary", width="stretch"):
+        if vals["word_count"] > 30:
+            st.error("Mô tả mong muốn vượt quá 30 từ. Vui lòng rút gọn trước khi gửi.")
+            return
+        if vals["dest_scope"] == DEST_SCOPE_MULTI and not vals["dest_candidates"]:
+            st.warning("Vui lòng chọn ít nhất 1 tỉnh / thành phố muốn so sánh (tối đa 3).")
+            return
+        final_tags, _, _ = parse_user_preferences(vals["selected_tags"], vals["user_text"])
+        if not final_tags and vals["mode"] != "random":
+            st.warning(
+                "Vui lòng chọn ít nhất một nhãn sở thích hoặc nhập mong muốn bằng văn bản "
+                "(hoặc chọn chế độ 'Để AI tự do lựa chọn')."
+            )
+            return
+        _save_dialog_vals_to_trip_cfg(vals)
+        st.session_state["active_dialog_open"] = False
+        st.session_state["auto_run_pending"] = True
+        st.rerun()
+
+
+def render_mode_selector_grid(current_mode_key: str, available_dests: List[str]) -> None:
+    """Bang 4 che do du lich tuong tac (Solo / Couple / Family / Random) mo hop thoai cau hoi."""
+    st.markdown("#### Chọn phong cách chuyến đi của bạn")
+    st.caption("Bấm vào một chế độ bên dưới để mở bảng câu hỏi thiết lập hành trình và kiểm định dị ứng.")
+    cols = st.columns(4, gap="medium")
+    for col, card in zip(cols, MODE_CARDS):
+        is_active = current_mode_key == card["key"]
+        card_key = f"{'selected_card_' if is_active else 'mode_card_'}{card['key']}"
+        with col:
+            with st.container(border=True, key=card_key):
+                with st.container(horizontal=True, wrap=True):
+                    st.badge(card["badge"], color="primary" if is_active else "blue")
+                    if is_active:
+                        st.badge("Đang chọn", color="green")
+                st.markdown(f"**{card['title']}**")
+                st.markdown(f"<div class='tm-mode-desc'>{html.escape(card['desc'])}</div>", unsafe_allow_html=True)
+                st.button(
+                    f"Chọn {card['badge'].title()}",
+                    key=f"mode_card_btn_{card['key']}",
+                    type="primary" if is_active else "secondary",
+                    width="stretch",
+                    on_click=prepare_mode_dialog_callback,
+                    args=(card["mode_label"], card["default_group"], available_dests),
+                )
+
+
+def render_selection_dock() -> None:
+    """Thanh trang thai tom tat diem & quan da chon kem nut chuyen sang Tab 2."""
+    n_places = len(st.session_state.selected_places)
+    n_rests = len(st.session_state.selected_restaurants)
+    with st.container(border=True):
+        c_info, c_btn1, c_btn2 = st.columns([6, 2, 2], vertical_alignment="center")
+        with c_info:
+            if n_places == 0 and n_rests == 0:
+                st.markdown(
+                    "**Giỏ lịch trình hiện tại:** Chưa chọn địa điểm hoặc quán ăn nào. "
+                    "Hãy chọn các thẻ bên dưới để đưa vào lịch trình."
+                )
+            else:
+                st.markdown(
+                    f"**Giỏ lịch trình hiện tại:** Đã chọn **{n_places} điểm tham quan** "
+                    f"và **{n_rests} quán ăn an toàn**."
+                )
+        with c_btn1:
+            st.button(
+                "Chọn nhanh gợi ý đầu",
+                key="dock_auto_pick",
+                width="stretch",
+                on_click=select_top_recommendations_callback,
+                disabled=not (st.session_state.rec_places or st.session_state.safe_restaurants),
+            )
+        with c_btn2:
+            st.button(
+                "Mở Lịch trình chi tiết",
+                key="dock_open_schedule",
+                type="primary",
+                width="stretch",
+                on_click=switch_tab_callback,
+                args=("Lịch trình chi tiết",),
+            )
+
+
+def render_destination_preview_strip(active_dest: str, tech_mode: bool = False) -> None:
+    """Thanh chuyen xem nhanh giua Top 2-3 tinh/thanh pho da duoc AI cham diem hoac nguoi dung chon."""
+    multi_results = st.session_state.get("multi_dest_results", {})
+    ranked_cards = st.session_state.get("ranked_dest_cards", [])
+    if len(multi_results) <= 1:
+        return
+
+    card_by_dest = {c["destination"]: c for c in ranked_cards}
+    dest_keys = list(multi_results.keys())
+    params = st.session_state.get("last_params", {})
+    scope = params.get("dest_scope", DEST_SCOPE_AUTO)
+
+    with st.container(border=True, key="dest_preview_strip"):
+        if tech_mode:
+            st.markdown(f"#### Bảng chuyển xem nhanh Top {len(dest_keys)} điểm đến (Frontend Ranking + Module 1/2/3)")
         else:
-            cols_p = st.columns(3)
-            for idx, p in enumerate(rec_places[:6]):
-                col_target = cols_p[idx % 3]
-                with col_target:
-                    with st.container(border=True):
-                        p_name = p.get("name", "Dia diem tham quan")
-                        p_dest = p.get("destination", destination)
-                        p_rating = p.get("rating", 4.5)
-                        p_desc = p.get("description", "Chua co mo ta.")
-                        p_score = p.get("score")
-                        p_tags = p.get("tags") or p.get("matched_tags", [])
-                        img_src, data_uri = get_place_image(p_name, p_dest)
-                        active_img = data_uri or p.get("image_url") or img_src
+            st.markdown(f"#### So sánh & Xem trước Top {len(dest_keys)} tỉnh phù hợp nhất")
 
-                        if active_img:
-                            st.markdown(f'<div style="height: 160px; overflow: hidden; border-radius: 8px; margin-bottom: 10px;"><img src="{active_img}" style="width: 100%; height: 100%; object-fit: cover;" /></div>', unsafe_allow_html=True)
-
-                        st.markdown(f"**{p_name}**")
-                        st.caption(f"{p_dest.upper()} — Danh gia: ★ {p_rating}/5.0")
-                        st.write(f"{p_desc[:95]}..." if len(p_desc) > 95 else p_desc)
-
-                        # Tag & Score
-                        score_html = f'<span class="badge-ai-score">DIEM AI: {p_score*100:.1f}%</span>' if p_score is not None else ''
-                        tags_html = "".join([f'<span class="pill-tag">{t}</span>' for t in p_tags[:2]])
-                        st.markdown(f'<div style="margin-top: 8px; margin-bottom: 6px;">{tags_html} {score_html}</div>', unsafe_allow_html=True)
-
-        st.markdown("---")
-
-        # PHAN 2: QUAN AN AN TOAN Y TE & AM THUC DOAN (MODULE 2)
-        st.markdown('<div class="section-caption">MODULE 2 - SMART HARD PRUNING & ALLERGEN SAFETY</div>', unsafe_allow_html=True)
-        st.markdown('<div class="section-title">Quan An An Toan Y Te & Am Thuc Doan</div>', unsafe_allow_html=True)
-
-        stats = st.session_state.restaurant_stats
-        if stats:
-            m1, m2, m3, m4 = st.columns(4)
-            with m1:
-                st.metric("Tong quan khao sat", f"{stats.get('total_candidates', 0)} quan")
-            with m2:
-                st.metric("Vuot qua an toan", f"{stats.get('passed_count', 0)} quan")
-            with m3:
-                st.metric("Loai bo do di ung", f"{stats.get('pruned_unsafe_count', 0)} quan")
-            with m4:
-                st.metric("Loai bo do vuot ngan sach", f"{stats.get('pruned_overbudget_count', 0)} quan")
-
-        safe_restaurants = st.session_state.safe_restaurants
-        if not safe_restaurants:
-            st.error(
-                f"Khong tim thay nha hang nao thoa man dong thoi: Tran ngan sach {max_budget_per_meal:,} VND "
-                f"va phong ngua di ung {allergens_display}. Ban hay tang tran ngan sach hoac kiem tra lai danh muc di ung!"
+        if scope == DEST_SCOPE_AUTO:
+            region_lbl = params.get("dest_region", REGION_FILTER_OPTIONS[0])
+            st.caption(
+                f"AI đã chấm điểm khu vực '{region_lbl}' theo sở thích và chế độ đi của bạn. "
+                "Bấm từng tỉnh để xem trước địa điểm tham quan và quán ăn an toàn ngay lập tức."
             )
         else:
-            for idx, r in enumerate(safe_restaurants):
-                r_name = r.get("name", "Nha hang")
-                r_addr = r.get("address", "")
-                r_rating = r.get("rating", 4.5)
-                r_cost = r.get("avg_cost_per_person", 0)
-                is_100 = r.get("is_100_percent_safe", False)
-                safe_dishes = r.get("safe_dishes", [])
-                unsafe_dishes = r.get("unsafe_dishes", [])
-                warning = r.get("warning_note", "")
-                source = r.get("source", "Nguon kiem chung thuc te")
-                r_id = r.get("id", f"R_{idx}")
+            st.caption("Bấm vào từng tỉnh bạn đã chọn để chuyển xem trước địa điểm và quán ăn an toàn ngay.")
 
-                badge_html = '<span class="badge-safe">[100% AN TOAN Y TE]</span>' if is_100 else '<span class="badge-conditional">[AN TOAN CO DIEU KIEN]</span>'
+        cols = st.columns(len(dest_keys), gap="medium")
+        for idx, (col, d_name) in enumerate(zip(cols, dest_keys), 1):
+            is_viewing = d_name == active_dest
+            bundle = multi_results.get(d_name, {})
+            rank_info = card_by_dest.get(d_name, {})
+            score_val = float(rank_info.get("score", 0.0))
+            matched_tags = list(rank_info.get("matched_tags", []))
+            places_cnt = len(bundle.get("rec_places", []))
+            safe_cnt = bundle.get("restaurant_stats", {}).get(
+                "passed_count", len(bundle.get("safe_restaurants", []))
+            )
 
-                with st.container(border=True):
-                    head_col1, head_col2 = st.columns([7, 3])
-                    with head_col1:
-                        st.markdown(f"### {r_name}")
-                        st.caption(f"{r_addr} | Chi phi uoc tinh: {r_cost:,} VND / nguoi | Danh gia: ★ {r_rating}/5.0")
-                        st.markdown(f"• **Nguon kiem chung thuc te:** *{source}*")
-                    with head_col2:
-                        st.markdown(f"<div style='text-align: right; padding-top: 8px;'>{badge_html}</div>", unsafe_allow_html=True)
-
-                    if warning:
-                        st.markdown(f'<div class="warning-box">{warning}</div>', unsafe_allow_html=True)
-
-                    # Thuc don chi tiet
-                    with st.expander(f"Xem thuc don chi tiet cua {r_name} ({len(safe_dishes)} mon an toan de xuat)"):
-                        col_s, col_u = st.columns(2)
-                        with col_s:
-                            st.markdown("**Mon an toan cho nguoi di ung:**")
-                            for d in safe_dishes:
-                                st.write(f"• **{d.get('dish_name')}** — {d.get('price', 0):,} VND")
-                        with col_u:
-                            if unsafe_dishes:
-                                st.markdown("**Mon can kieng (Chua chat di ung cua doan):**")
-                                for d in unsafe_dishes:
-                                    raw_matched = d.get("matched_allergens", [])
-                                    matched_text = f"chua: {', '.join(raw_matched)}" if raw_matched else "chua thanh phan di ung cua doan"
-                                    st.write(f"• <span style='color: #b91c1c; font-weight: 500;'>{d.get('dish_name')}</span> *({matched_text})*", unsafe_allow_html=True)
-                            else:
-                                st.write("• Thuc don khong co mon nao xung dot voi di ung cua doan.")
-
-                    # Nut bam ho so y te & lua chon quan
-                    btn_col1, btn_col2 = st.columns([3, 7])
-                    with btn_col1:
-                        if st.button("Ho so y te chi tiet ->", key=f"dossier_{r_id}"):
-                            show_medical_dossier_dialog(r)
-                    with btn_col2:
-                        is_selected = r_id in st.session_state.selected_restaurants
-                        select_label = f"Da chon {r_name} [Bo chon]" if is_selected else f"Chon {r_name} cho lich trinh"
-                        if st.button(select_label, key=f"sel_{r_id}"):
-                            if is_selected:
-                                st.session_state.selected_restaurants.remove(r_id)
-                            else:
-                                st.session_state.selected_restaurants.add(r_id)
-                            st.rerun()
+            card_key = f"{'selected_card_' if is_viewing else 'dest_card_'}preview_{idx}"
+            with col:
+                with st.container(border=True, key=card_key):
+                    with st.container(horizontal=True, wrap=True):
+                        st.badge(f"Hạng {idx}", color="primary" if is_viewing else "blue")
+                        if is_viewing:
+                            st.badge("Đang xem", color="green")
+                    st.markdown(f"**{d_name}**")
+                    st.caption(
+                        f"Phù hợp: {score_val * 100:.0f}% | {places_cnt} điểm · {safe_cnt} quán an toàn"
+                    )
+                    if matched_tags:
+                        with st.container(horizontal=True, wrap=True):
+                            for tag in matched_tags[:2]:
+                                st.badge(TAG_DISPLAY_LABELS.get(tag, tag), color="gray")
+                    st.button(
+                        "Đang hiển thị" if is_viewing else f"Xem trước {d_name}",
+                        key=f"preview_switch_btn_{idx}_{d_name}",
+                        type="primary" if is_viewing else "secondary",
+                        width="stretch",
+                        disabled=is_viewing,
+                        on_click=switch_preview_dest_callback,
+                        args=(d_name,),
+                    )
 
 
-# ------------------------------------------------------------------------------
-# TAB 2: LICH TRINH CHI TIET (MODULE 4)
-# ------------------------------------------------------------------------------
-with tab_schedule:
-    st.markdown('<div class="section-title">Quan Ly Lich Trinh Chuyen Di Chi Tiet</div>', unsafe_allow_html=True)
-    st.caption("Khung dieu phoi thuat toan Simulated Annealing sap xep buoi Sang / Chieu / Toi (Thanh vien 4)")
+def _format_rating_label(raw_rating: Any) -> str:
+    """Chuan hoa chuoi danh gia ve dang '4.6/5.0' tranh bi lap '/5/5.0'."""
+    clean = str(raw_rating or "0").replace("/5.0", "").replace("/5", "").strip()
+    return f"{clean or '0'}/5.0"
 
-    if not st.session_state.is_submitted:
-        st.info("Vui long thiet lap thong tin va bam 'TAO LICH TRINH & GOI Y AN TOAN' tai Tab Trang chu de xem lich trinh.")
+
+def render_place_card(
+    place: Dict[str, Any],
+    idx: int,
+    active_dest: str,
+    active_mode: str,
+    tech_mode: bool,
+    is_fallback: bool = False,
+    key_prefix: str = "",
+    show_dest_badge: bool = False,
+    show_inline_content: bool = False,
+) -> None:
+    p_id = str(place.get("id", f"P_{idx}"))
+    p_name = str(place.get("name", "Địa điểm tham quan"))
+    p_dest = str(place.get("destination", active_dest))
+    p_rating_str = _format_rating_label(place.get("rating", 0))
+    p_desc = str(place.get("description") or "Chưa có mô tả chi tiết cho địa điểm này.")
+    p_ref = str(place.get("reference_context") or "").strip()
+    p_score = place.get("score")
+    matched_tags = place.get("matched_tags", [])
+    all_tags = place.get("tags", [])
+
+    sel_key = p_id or p_name
+    is_sel = sel_key in st.session_state.selected_places
+    prefix = "selected_card_" if is_sel else "place_card_"
+    scope_tag = key_prefix or ("fb" if is_fallback else "rec")
+    card_key = f"{prefix}{scope_tag}_{idx}_{sel_key}"
+
+    with st.container(border=True, key=card_key):
+        _, active_img = get_place_image(
+            name=p_name,
+            destination=p_dest,
+            poi_id=p_id,
+            remote_url=place.get("image_url") or place.get("image", ""),
+        )
+        safe_name = html.escape(p_name)
+        safe_dest = html.escape(p_dest)
+        img_tag = (
+            f"<img src='{html.escape(active_img)}' onerror=\"this.style.display='none';\" alt='{safe_name}' />"
+            if active_img
+            else ""
+        )
+        photo_html = (
+            f"<div class='place-photo-box'>"
+            f"<div class='place-photo-fallback'>{safe_name}<br/><span style='font-weight:500;font-size:0.8rem;opacity:0.88;'>{safe_dest}</span></div>"
+            f"{img_tag}</div>"
+        )
+        st.markdown(photo_html, unsafe_allow_html=True)
+
+        # Hang badge chuan Streamlit
+        with st.container(horizontal=True, wrap=True):
+            if show_dest_badge:
+                st.badge(p_dest, color="blue")
+            if p_score is not None:
+                lbl = f"Điểm AI: {p_score * 100:.1f}%" if tech_mode else f"Phù hợp {p_score * 100:.0f}%"
+                st.badge(lbl, color="primary")
+            st.badge(f"Đánh giá {p_rating_str}", color="orange")
+            if is_sel:
+                st.badge("Đã chọn", color="green")
+
+        st.markdown(f"<div class='place-card-title'>{safe_name}</div>", unsafe_allow_html=True)
+        if p_score is not None:
+            st.progress(min(max(float(p_score), 0.0), 1.0))
+
+        st.markdown(f"<div class='place-card-desc'>{html.escape(p_desc)}</div>", unsafe_allow_html=True)
+
+        # Tag giai thich bang st.badge thuan Streamlit
+        if not is_fallback:
+            mode_boost_keys = set(MODE_TAG_WEIGHT.get(active_mode, {}).keys())
+            matched_set = set(matched_tags)
+            mode_matched = [t for t in all_tags if t in mode_boost_keys and t not in matched_set]
+            other_tags = [t for t in all_tags if t not in matched_set and t not in mode_matched]
+
+            with st.container(horizontal=True, wrap=True):
+                for t in matched_tags[:2]:
+                    st.badge(f"Khớp: {TAG_DISPLAY_LABELS.get(t, t)}", color="green")
+                for t in mode_matched[:2]:
+                    st.badge(f"Theo chế độ: {TAG_DISPLAY_LABELS.get(t, t)}", color="blue")
+                if not matched_tags and not mode_matched:
+                    for t in other_tags[:2]:
+                        st.badge(TAG_DISPLAY_LABELS.get(t, t), color="gray")
+                elif other_tags:
+                    st.badge(TAG_DISPLAY_LABELS.get(other_tags[0], other_tags[0]), color="gray")
+
+        if show_inline_content and p_ref:
+            with st.expander("Nội dung chi tiết & Bối cảnh văn hóa", expanded=True):
+                st.caption(p_ref)
+
+        btn_p1, btn_p2 = st.columns(2)
+        with btn_p1:
+            if st.button("Xem chi tiết", key=f"p_det_{scope_tag}_{p_id}_{idx}", width="stretch"):
+                show_place_detail_dialog(place, tech_mode=tech_mode)
+        with btn_p2:
+            sel_lbl = "Bỏ khỏi lịch trình" if is_sel else "Chọn điểm này"
+            sel_type = "secondary" if is_sel else "primary"
+            if st.button(sel_lbl, key=f"p_sel_{scope_tag}_{p_id}_{idx}", type=sel_type, width="stretch"):
+                toggle_place_selection(place)
+                st.rerun()
+
+
+def render_all_places_catalog_tab(
+    all_places: List[Dict[str, Any]],
+    active_mode: str,
+    tech_mode: bool,
+) -> None:
+    """Tab tra cuu toan bo 315 diem den cung day du thong tin, anh, mo ta va boi canh van hoa."""
+    total_count = len(all_places)
+    total_provinces = len({str(p.get("destination", "")).strip() for p in all_places if p.get("destination")})
+    full_content_count = sum(1 for p in all_places if p.get("description") and p.get("reference_context"))
+
+    st.markdown(f"### Kho {total_count} điểm đến Việt Nam")
+    if tech_mode:
+        st.caption(
+            "Nguồn dữ liệu: backend/data/places_enriched.json (315 POI đã chuẩn hóa 21 nhãn, đánh giá, mô tả và bối cảnh văn hóa)."
+        )
     else:
-        st.markdown(f"""
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
-            <div style="font-size: 1.1rem; font-weight: 700; color: #0f2b48; margin-bottom: 8px;">
-                Tong quan hanh trinh: {destination} ({duration_days} ngay)
-            </div>
-            <div>• <strong>Che do:</strong> {mode.upper()}</div>
-            <div>• <strong>Tong ngan sach khao sat:</strong> {total_budget:,} VND</div>
-            <div>• <strong>So quan an toan da chon cho lich trinh:</strong> {len(st.session_state.selected_restaurants)} quan</div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.caption(
+            "Tra cứu đầy đủ toàn bộ các điểm tham quan trên 64 tỉnh/thành — xem ảnh, mô tả, nội dung bối cảnh hoặc thêm trực tiếp vào lịch trình."
+        )
 
-        if st.session_state.selected_restaurants:
-            st.markdown("#### Danh sach quan an an toan duoc chon ban giao cho Module 4:")
-            for r in st.session_state.safe_restaurants:
-                if r.get("id") in st.session_state.selected_restaurants:
-                    st.write(f"• **{r.get('name')}** — {r.get('address')} ({r.get('avg_cost_per_person', 0):,} VND / nguoi)")
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        st.metric("Tổng số địa danh", f"{total_count} điểm", border=True)
+    with m2:
+        st.metric("Phạm vi phủ sóng", f"{total_provinces} tỉnh / thành", border=True)
+    with m3:
+        st.metric("Có đầy đủ thông tin & nội dung", f"{full_content_count}/{total_count}", border=True)
+
+    with st.container(border=True, key="catalog_filter_bar"):
+        f_col1, f_col2, f_col3, f_col4 = st.columns([3, 2, 2, 2])
+        with f_col1:
+            cat_query = st.text_input(
+                "Tìm kiếm từ khóa",
+                placeholder="VD: Tràng An, Hội An, biển đảo, di tích...",
+                key="cat_query",
+                on_change=_reset_catalog_page_callback,
+            )
+        with f_col2:
+            if st.session_state.get("cat_region") not in REGION_FILTER_OPTIONS:
+                st.session_state["cat_region"] = REGION_FILTER_OPTIONS[0]
+            cat_region = st.selectbox(
+                "Khu vực",
+                options=REGION_FILTER_OPTIONS,
+                key="cat_region",
+                on_change=_reset_catalog_province_callback,
+            )
+        with f_col3:
+            region_base = filter_catalog_places(all_places, region_name=cat_region)
+            province_options = ["Tất cả tỉnh thành"] + sorted(
+                {str(p.get("destination", "")).strip() for p in region_base if p.get("destination")},
+                key=str.casefold,
+            )
+            if st.session_state.get("cat_province") not in province_options:
+                st.session_state["cat_province"] = "Tất cả tỉnh thành"
+            cat_province = st.selectbox(
+                "Tỉnh / Thành phố",
+                options=province_options,
+                key="cat_province",
+                on_change=_reset_catalog_page_callback,
+            )
+        with f_col4:
+            tag_options = ["Tất cả chủ đề"] + SUPPORTED_TAGS
+            if st.session_state.get("cat_tag") not in tag_options:
+                st.session_state["cat_tag"] = "Tất cả chủ đề"
+            cat_tag = st.selectbox(
+                "Chủ đề (21 nhãn)",
+                options=tag_options,
+                format_func=lambda t: t if t == "Tất cả chủ đề" else TAG_DISPLAY_LABELS.get(t, t),
+                key="cat_tag",
+                on_change=_reset_catalog_page_callback,
+            )
+
+    filtered = filter_catalog_places(
+        places=all_places,
+        search_query=cat_query,
+        region_name=cat_region,
+        province_name=cat_province,
+        tag_filter=cat_tag,
+        sort_mode=str(st.session_state.get("cat_sort", "Mặc định (P001–P315)")),
+    )
+
+    view_opts = ["Thẻ trực quan (Kèm ảnh)", "Bảng tổng hợp đầy đủ"]
+    if st.session_state.get("cat_view_mode") not in view_opts:
+        st.session_state["cat_view_mode"] = view_opts[0]
+    sort_opts = ["Mặc định (P001–P315)", "Đánh giá cao nhất", "Tên A -> Z", "Theo tỉnh thành"]
+    if st.session_state.get("cat_sort") not in sort_opts:
+        st.session_state["cat_sort"] = sort_opts[0]
+
+    v_col1, v_col2, v_col3 = st.columns([4, 3, 3], vertical_alignment="bottom")
+    with v_col1:
+        view_mode = st.segmented_control(
+            "Kiểu hiển thị",
+            options=view_opts,
+            key="cat_view_mode",
+        ) or view_opts[0]
+    with v_col2:
+        st.selectbox(
+            "Sắp xếp kết quả",
+            options=sort_opts,
+            key="cat_sort",
+            on_change=_reset_catalog_page_callback,
+        )
+    with v_col3:
+        st.metric("Kết quả phù hợp", f"{len(filtered)} / {total_count} điểm")
+
+    if not filtered:
+        st.info("Không có địa điểm nào khớp bộ lọc hiện tại. Hãy thử đổi từ khóa hoặc chọn 'Toàn quốc (Cả 3 miền)'.")
+        return
+
+    if view_mode == view_opts[0]:
+        opt_col1, opt_col2 = st.columns([3, 7], vertical_alignment="center")
+        with opt_col1:
+            page_size_opt = st.selectbox(
+                "Số thẻ mỗi trang",
+                options=[12, 24, 60, "Tất cả (toàn bộ)"],
+                format_func=lambda v: f"{v} điểm / trang" if isinstance(v, int) else str(v),
+                key="cat_page_size",
+                on_change=_reset_catalog_page_callback,
+            )
+        with opt_col2:
+            show_inline = st.checkbox(
+                "Hiện sẵn toàn bộ nội dung văn hóa & lịch sử ngay trên từng thẻ",
+                key="cat_inline_content",
+                help="Bật nếu muốn đọc liền nội dung chi tiết trên danh sách mà không cần bấm mở hộp thoại.",
+            )
+
+        if isinstance(page_size_opt, int):
+            total_pages = max(1, math.ceil(len(filtered) / page_size_opt))
+            cur_page = min(max(1, int(st.session_state.get("cat_page_num", 1))), total_pages)
+            st.session_state["cat_page_num"] = cur_page
+            start_idx = (cur_page - 1) * page_size_opt
+            end_idx = min(len(filtered), start_idx + page_size_opt)
+            page_items = filtered[start_idx:end_idx]
         else:
-            st.caption("Chua co quan an nao duoc chon tu Tab Trang chu.")
+            total_pages = 1
+            cur_page = 1
+            start_idx = 0
+            end_idx = len(filtered)
+            page_items = filtered
 
-        st.info("Thuat toan toi uu hoa lich trinh (Simulated Annealing) cua Thanh vien 4 se tu dong ghep cac dia diem tham quan va nha hang an toan vao tung khung gio hop ly nhat.")
+        st.caption(f"Đang hiển thị {start_idx + 1}–{end_idx} trên tổng {len(filtered)} điểm đến.")
 
+        for row_start in range(0, len(page_items), 3):
+            cols = st.columns(3, gap="medium")
+            for offset, place_item in enumerate(page_items[row_start : row_start + 3]):
+                with cols[offset]:
+                    render_place_card(
+                        place=place_item,
+                        idx=start_idx + row_start + offset,
+                        active_dest=str(place_item.get("destination", "")),
+                        active_mode=active_mode,
+                        tech_mode=tech_mode,
+                        key_prefix="cat",
+                        show_dest_badge=True,
+                        show_inline_content=show_inline,
+                    )
 
-# ------------------------------------------------------------------------------
-# TAB 3: LICH SU CHUYEN DI
-# ------------------------------------------------------------------------------
-with tab_history:
-    st.markdown('<div class="section-title">Lich Su Cac Chuyen Di Da Tao</div>', unsafe_allow_html=True)
-    st.caption("Luu tru cac phien lap ke hoach gan day cua ban")
-
-    if st.session_state.is_submitted:
-        with st.container(border=True):
-            st.markdown(f"**Chuyen di {destination} ({duration_days} ngay)**")
-            st.caption(f"Che do: {mode.upper()} | Ngan sach: {total_budget:,} VND | Quy mo: {group_size} nguoi")
-            st.write(f"Di ung phong ngua: {', '.join(group_allergens) if group_allergens else 'Khong co'}")
+        if total_pages > 1:
+            p_prev, p_info, p_next = st.columns([2, 6, 2], vertical_alignment="center")
+            with p_prev:
+                st.button(
+                    "Trang trước",
+                    key="cat_prev_page_btn",
+                    width="stretch",
+                    disabled=cur_page <= 1,
+                    on_click=_set_catalog_page_callback,
+                    args=(cur_page - 1,),
+                )
+            with p_info:
+                st.caption(f"Trang {cur_page} / {total_pages} ({len(filtered)} điểm đến)")
+            with p_next:
+                st.button(
+                    "Trang sau",
+                    key="cat_next_page_btn",
+                    type="primary",
+                    width="stretch",
+                    disabled=cur_page >= total_pages,
+                    on_click=_set_catalog_page_callback,
+                    args=(cur_page + 1,),
+                )
     else:
-        st.write("Chua co lich su chuyen di nao duoc ghi nhan trong phien hien tai.")
+        table_rows = [
+            {
+                "Mã POI": p.get("id", ""),
+                "Tên điểm đến": p.get("name", ""),
+                "Tỉnh / Thành phố": p.get("destination", ""),
+                "Đánh giá": _format_rating_label(p.get("rating", 0)),
+                "Chủ đề": ", ".join(TAG_DISPLAY_LABELS.get(t, t) for t in p.get("tags", [])),
+                "Mô tả ngắn": p.get("description", ""),
+                "Nội dung chi tiết & Bối cảnh": p.get("reference_context", ""),
+            }
+            for p in filtered
+        ]
+        st.dataframe(table_rows, width="stretch", height=520, hide_index=True)
+
+        csv_buf = io.StringIO()
+        writer = csv.DictWriter(csv_buf, fieldnames=list(table_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(table_rows)
+
+        pick_c1, pick_c2, pick_c3 = st.columns([5, 3, 2], vertical_alignment="bottom")
+        with pick_c1:
+            pick_indices = list(range(len(filtered)))
+            picked_idx = st.selectbox(
+                "Chọn nhanh điểm đến để xem ảnh & thêm vào lịch trình",
+                options=pick_indices,
+                format_func=lambda i: f"{filtered[i].get('id', '')} — {filtered[i].get('name', '')} ({filtered[i].get('destination', '')})",
+                key="cat_table_pick_idx",
+            )
+        with pick_c2:
+            if st.button("Mở thông tin & nội dung", key="cat_table_detail_btn", type="primary", width="stretch"):
+                show_place_detail_dialog(filtered[picked_idx], tech_mode=tech_mode)
+        with pick_c3:
+            st.download_button(
+                "Tải CSV",
+                data=("\ufeff" + csv_buf.getvalue()).encode("utf-8"),
+                file_name=f"travelmate_{len(filtered)}_diem_den.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+
+
+def render_restaurant_card(
+    restaurant: Dict[str, Any],
+    idx: int,
+    max_budget_per_meal: int,
+    tech_mode: bool,
+) -> None:
+    r_id = str(restaurant.get("id", f"R_{idx}"))
+    r_name = str(restaurant.get("name", "Nhà hàng"))
+    r_addr = str(restaurant.get("address", "Đang cập nhật địa chỉ"))
+    r_rating = restaurant.get("rating", 4.5)
+    r_cost = int(restaurant.get("avg_cost_per_person", 0) or 0)
+    is_100 = bool(restaurant.get("is_100_percent_safe", False))
+    safe_dishes = restaurant.get("safe_dishes", [])
+    unsafe_dishes = restaurant.get("unsafe_dishes", [])
+    warning = str(restaurant.get("warning_note", "") or "")
+    source = str(restaurant.get("source", "") or "Cổng thông tin Du lịch & Ẩm thực địa phương")
+
+    sel_key = r_id or r_name
+    is_sel = sel_key in st.session_state.selected_restaurants
+    card_key = f"{'selected_card_' if is_sel else 'rest_card_'}{idx}_{sel_key}"
+
+    with st.container(border=True, key=card_key):
+        with st.container(horizontal=True, wrap=True):
+            if is_100:
+                st.badge("100% AN TOÀN Y TẾ", color="green")
+            else:
+                st.badge("AN TOÀN CÓ ĐIỀU KIỆN", color="orange")
+            if max_budget_per_meal > 0 and r_cost <= max_budget_per_meal:
+                saving_pct = round((1 - (r_cost / max_budget_per_meal)) * 100)
+                if saving_pct >= 5:
+                    st.badge(f"Thấp hơn trần {saving_pct}%", color="blue")
+            if is_sel:
+                st.badge("Đã chọn", color="green")
+
+        st.markdown(f"#### {r_name}")
+        st.caption(f"{r_addr} | {r_cost:,} VNĐ / người | Đánh giá: {r_rating} / 5.0")
+
+        if tech_mode:
+            st.caption(f"Nguồn kiểm chứng (Module 2): {source}")
+
+        # Xem nhanh so mon an toan & 2 mon tieu bieu ngay tren the
+        with st.container(horizontal=True, wrap=True):
+            st.badge(f"{len(safe_dishes)} món an toàn", color="green")
+            if unsafe_dishes:
+                st.badge(f"{len(unsafe_dishes)} món cần tránh", color="red")
+            for d in safe_dishes[:2]:
+                d_name = d.get("dish_name", "")
+                if d_name:
+                    st.badge(d_name, color="gray")
+
+        if warning:
+            st.markdown(
+                f"<div class='tm-warn-box'><strong>Lưu ý y tế:</strong> {html.escape(warning)}</div>",
+                unsafe_allow_html=True,
+            )
+
+        with st.expander(f"Xem thực đơn đầy đủ ({len(safe_dishes)} món an toàn)"):
+            col_s, col_u = st.columns(2)
+            with col_s:
+                st.markdown("**Món ăn an toàn cho đoàn:**")
+                for d in safe_dishes:
+                    st.write(f"- **{d.get('dish_name')}** — {d.get('price', 0):,} VNĐ")
+            with col_u:
+                if unsafe_dishes:
+                    st.markdown("**Món cần kiêng (Chứa chất dị ứng):**")
+                    for d in unsafe_dishes:
+                        raw_matched = d.get("matched_allergens", [])
+                        matched_text = (
+                            f"chứa: {', '.join(raw_matched)}"
+                            if raw_matched
+                            else "chứa thành phần dị ứng của đoàn"
+                        )
+                        st.markdown(f"- **{d.get('dish_name')}** (*{matched_text}*)")
+                else:
+                    st.write("- Không có món xung đột với danh mục dị ứng.")
+
+        btn_r1, btn_r2 = st.columns(2)
+        with btn_r1:
+            if st.button("Hồ sơ an toàn & Thực đơn", key=f"dossier_{r_id}_{idx}", width="stretch"):
+                show_medical_dossier_dialog(restaurant, tech_mode=tech_mode)
+        with btn_r2:
+            select_label = "Bỏ khỏi danh sách" if is_sel else "Chọn quán ăn này"
+            btn_type = "secondary" if is_sel else "primary"
+            if st.button(select_label, key=f"sel_{r_id}_{idx}", type=btn_type, width="stretch"):
+                toggle_restaurant_selection(restaurant)
+                st.rerun()
+
+
+def build_itinerary_text_summary(
+    p_info: Dict[str, Any],
+    sel_places: List[Dict[str, Any]],
+    sel_restaurants: List[Dict[str, Any]],
+) -> str:
+    days = max(1, int(p_info.get("duration_days", 1)))
+    lines = [
+        f"KE HOACH DU LICH THONG MINH - {p_info.get('destination', '')}",
+        f"Che do: {p_info.get('mode_label', '')} | Thoi gian: {days} ngay | Quy mo: {p_info.get('group_size', 1)} nguoi",
+        f"Tong ngan sach: {p_info.get('total_budget', 0):,} VND | Tran bua an: {p_info.get('max_budget_per_meal', 0):,} VND/nguoi",
+        f"Di ung phong ngua: {', '.join(p_info.get('allergens', [])) or 'Khong co'}",
+        "",
+        "=== DIEM THAM QUAN DA CHON ===",
+    ]
+    if sel_places:
+        for idx, p in enumerate(sel_places, 1):
+            lines.append(f"{idx}. {p.get('name')} ({p.get('destination')}) - Danh gia: {p.get('rating', 0)}/5.0")
+    else:
+        lines.append("(Chua chon diem tham quan)")
+
+    lines.append("")
+    lines.append("=== QUAN AN AN TOAN DA CHON ===")
+    if sel_restaurants:
+        for idx, r in enumerate(sel_restaurants, 1):
+            safe_str = ", ".join(str(d.get("dish_name", "")) for d in r.get("safe_dishes", [])[:4])
+            lines.append(
+                f"{idx}. {r.get('name')} - {r.get('address')} | {r.get('avg_cost_per_person', 0):,} VND/nguoi | Mon an toan: {safe_str}"
+            )
+    else:
+        lines.append("(Chua chon quan an)")
+
+    return "\n".join(lines)
+
+
+# ==============================================================================
+# KHOI TAO TRANG THAI & SIDEBAR DIEU KHIEN NHANH (LIVE CONTROL RAIL)
+# ==============================================================================
+destinations_list = load_destinations_safe()
+init_session_state(destinations_list)
+backend_online = check_backend_connection()
+trip_cfg = dict(st.session_state["trip_cfg"])
+
+
+def _build_active_params_from_cfg() -> Dict[str, Any]:
+    cfg = st.session_state["trip_cfg"]
+    mode_lbl = cfg.get("mode_label", list(MODE_OPTIONS.keys())[0])
+    combined_alg: List[str] = list(cfg.get("allergen_tags", []))
+    raw_custom = str(cfg.get("custom_allergens", "") or "")
+    for item in raw_custom.split(","):
+        clean = item.strip()
+        if clean and clean not in combined_alg:
+            combined_alg.append(clean)
+    return {
+        "destination": cfg.get("destination", destinations_list[0] if destinations_list else "Đà Nẵng"),
+        "dest_scope": cfg.get("dest_scope", DEST_SCOPE_FIXED),
+        "dest_candidates": list(cfg.get("dest_candidates", [])),
+        "dest_region": cfg.get("dest_region", REGION_FILTER_OPTIONS[0]),
+        "mode": MODE_OPTIONS.get(mode_lbl, "family"),
+        "mode_label": mode_lbl,
+        "duration_days": int(cfg.get("duration", 3)),
+        "total_budget": int(cfg.get("budget", 6000000)),
+        "group_size": int(cfg.get("group_size", 4)),
+        "allergens": combined_alg,
+        "max_budget_per_meal": int(cfg.get("max_meal_budget", 150000)),
+        "user_text": cfg.get("user_text", ""),
+        "top_k": int(cfg.get("top_k", 6)),
+    }
+
+
+# ------------------------------------------------------------------------------
+# THUC THI PIPELINE KHI CHON PRESET HOAC SUBMIT TU HOP THOAI CAU HOI
+# ------------------------------------------------------------------------------
+auto_run = bool(st.session_state.get("auto_run_pending", False))
+st.session_state["auto_run_pending"] = False
+if auto_run:
+    st.session_state["main_tab"] = "Trang chủ"
+    cur_cfg = st.session_state["trip_cfg"]
+    cur_mode_label = cur_cfg.get("mode_label", list(MODE_OPTIONS.keys())[0])
+    execute_travel_pipeline(
+        destination=cur_cfg["destination"],
+        mode=MODE_OPTIONS.get(cur_mode_label, "family"),
+        selected_mode_label=cur_mode_label,
+        selected_tags=list(cur_cfg.get("interest_tags", [])),
+        user_text=cur_cfg.get("user_text", ""),
+        duration_days=int(cur_cfg.get("duration", 3)),
+        total_budget=int(cur_cfg.get("budget", 6000000)),
+        top_k=int(cur_cfg.get("top_k", 6)),
+        group_size=int(cur_cfg.get("group_size", 4)),
+        group_allergens=list(cur_cfg.get("allergen_tags", [])),
+        custom_allergens_text=str(cur_cfg.get("custom_allergens", "") or ""),
+        max_budget_per_meal=int(cur_cfg.get("max_meal_budget", 150000)),
+        dest_scope=cur_cfg.get("dest_scope", DEST_SCOPE_FIXED),
+        dest_candidates=list(cur_cfg.get("dest_candidates", [])),
+        dest_region=cur_cfg.get("dest_region", REGION_FILTER_OPTIONS[0]),
+        available_dests=destinations_list,
+    )
+
+
+with st.sidebar:
+    st.markdown("### TravelMate AI")
+    tech_mode = bool(st.session_state.get("sb_tech_mode", False))
+    if backend_online:
+        st.badge("Backend API: Sẵn sàng (8000)" if tech_mode else "Hệ thống sẵn sàng", color="green")
+    else:
+        st.badge("Backend API: Mất kết nối (8000)" if tech_mode else "Chưa kết nối máy chủ", color="red")
+
+    active_sb_params = st.session_state.last_params or _build_active_params_from_cfg()
+    sb_dest = active_sb_params["destination"]
+    sb_mode_lbl = active_sb_params.get("mode_label", MODE_LABELS_BY_KEY.get(active_sb_params["mode"], ""))
+    sb_days = int(active_sb_params.get("duration_days", 3))
+    sb_group = int(active_sb_params.get("group_size", 4))
+    sb_budget = int(active_sb_params.get("total_budget", 6000000))
+    sb_meal_cap = int(active_sb_params.get("max_budget_per_meal", 150000))
+    sb_allergens = list(active_sb_params.get("allergens", []))
+    sb_multi_count = len(st.session_state.get("multi_dest_results", {}))
+
+    # Khoi 1: Ho so chuyen di dang ap dung + Canh bao di ung bang st.badge do chuan Streamlit
+    with st.container(border=True):
+        st.markdown("**Hồ sơ chuyến đi hiện tại**")
+        if st.session_state.is_submitted and sb_multi_count > 1:
+            st.caption(f"Đang xem: {sb_dest} (1/{sb_multi_count} nơi gợi ý) · {sb_mode_lbl}")
+        else:
+            st.caption(f"{sb_dest} · {sb_mode_lbl}")
+        st.caption(f"{sb_days} ngày · {sb_group} khách | Tổng: {sb_budget:,}đ")
+        if sb_allergens:
+            with st.container(horizontal=True, wrap=True):
+                for alg in sb_allergens:
+                    st.badge(f"Dị ứng: {alg}", color="red")
+        else:
+            st.badge("Không có dị ứng", color="gray")
+
+        st.button(
+            "Chỉnh sửa thiết lập chuyến đi",
+            key="sb_edit_setup_btn",
+            type="secondary",
+            width="stretch",
+            on_click=reopen_dialog_callback,
+            args=(destinations_list,),
+        )
+
+    # Khoi 2: Bo loc nhanh ket qua truc tiep (Live Post-Filters)
+    with st.container(border=True):
+        st.markdown("**Bộ lọc nhanh kết quả**")
+        if not st.session_state.is_submitted:
+            st.caption("Các bộ lọc nhanh theo giá bữa, đánh giá và Vibe sẽ tự mở ngay sau khi tìm kiếm.")
+        else:
+            slider_upper = max(500000, sb_meal_cap)
+            if int(st.session_state.get("flt_meal_cap", sb_meal_cap)) > slider_upper:
+                st.session_state["flt_meal_cap"] = slider_upper
+
+            st.slider(
+                "Trần chi phí bữa ăn (VNĐ)",
+                min_value=30000,
+                max_value=slider_upper,
+                step=10000,
+                key="flt_meal_cap",
+                help="Thu hẹp nhanh các quán ăn theo ngân sách mỗi người.",
+            )
+            st.segmented_control(
+                "Đánh giá tối thiểu",
+                options=[0.0, 4.0, 4.5],
+                format_func=lambda v: "Tất cả" if v == 0.0 else f">= {v:.1f}",
+                key="flt_min_rating",
+            )
+            st.checkbox(
+                "Chỉ hiện quán 100% an toàn tuyệt đối",
+                key="flt_only_100_safe",
+            )
+            st.pills(
+                "Lọc nhanh theo Vibe",
+                options=SIDEBAR_VIBE_OPTIONS,
+                selection_mode="multi",
+                format_func=lambda t: TAG_DISPLAY_LABELS.get(t, t),
+                key="flt_vibe_tags",
+            )
+            if (
+                int(st.session_state.get("flt_meal_cap", sb_meal_cap)) < sb_meal_cap
+                or float(st.session_state.get("flt_min_rating", 0.0)) > 0.0
+                or bool(st.session_state.get("flt_only_100_safe", False))
+                or bool(st.session_state.get("flt_vibe_tags", []))
+            ):
+                st.button(
+                    "Đặt lại bộ lọc nhanh",
+                    key="sb_reset_filters_btn",
+                    width="stretch",
+                    on_click=reset_live_filters,
+                    args=(sb_meal_cap,),
+                )
+
+    # Khoi 3: Du toan ngan sach & Gio hanh trinh mini
+    sel_places_sb = list(st.session_state.selected_places.values())
+    sel_rests_sb = list(st.session_state.selected_restaurants.values())
+    with st.container(border=True):
+        st.markdown("**Ngân sách & Giỏ hành trình**")
+        st.caption(f"Đã chọn: {len(sel_places_sb)} điểm đến · {len(sel_rests_sb)} quán ăn")
+        if sel_rests_sb:
+            avg_cost_sb = sum(int(r.get("avg_cost_per_person", 0) or 0) for r in sel_rests_sb) / len(sel_rests_sb)
+            est_food_sb = int(avg_cost_sb * max(1, sb_group) * max(1, sb_days) * 2)
+            ratio_sb = min(1.0, est_food_sb / max(1, sb_budget))
+            st.progress(
+                ratio_sb,
+                text=f"Dự toán ăn uống: {est_food_sb:,}đ / {sb_budget:,}đ ({ratio_sb * 100:.0f}%)",
+            )
+            if est_food_sb > sb_budget:
+                st.warning("Dự toán chi phí ăn uống đang vượt tổng ngân sách.")
+
+        for p_item in sel_places_sb[:2]:
+            st.caption(f"• Tham quan: {p_item.get('name')}")
+        for r_item in sel_rests_sb[:2]:
+            st.caption(f"• Ẩm thực: {r_item.get('name')}")
+
+        st.button(
+            "Xem Lịch trình chi tiết",
+            key="sb_open_schedule_btn",
+            type="primary",
+            width="stretch",
+            on_click=switch_tab_callback,
+            args=("Lịch trình chi tiết",),
+        )
+
+    # Khoi 4: Kho du lieu toan bo 315 diem den (Thong tin & Noi dung chi tiet)
+    all_catalog_places = load_all_places()
+    catalog_total = len(all_catalog_places)
+    with st.container(border=True):
+        st.markdown(f"**Kho {catalog_total} Điểm đến Việt Nam**")
+        st.caption(
+            f"Tra cứu danh mục toàn bộ {catalog_total} địa danh trên 64 tỉnh thành kèm ảnh, mô tả và bối cảnh."
+        )
+        st.button(
+            f"Xem toàn bộ {catalog_total} điểm đến",
+            key="sb_open_catalog_btn",
+            type="secondary",
+            width="stretch",
+            on_click=switch_tab_callback,
+            args=(TAB_CATALOG,),
+        )
+
+    # Khoi 5: Tien ich chan Sidebar
+    st.divider()
+    st.toggle(
+        "Chế độ Kỹ thuật / Demo Đồ án",
+        key="sb_tech_mode",
+        help="Bật để xem nhãn Module 1/2/3/4, Cosine Similarity, API endpoints và JSON bàn giao.",
+    )
+    st.button(
+        "Tạo chuyến đi mới (Làm mới)",
+        key="sb_reset_trip_btn",
+        width="stretch",
+        on_click=reset_trip_callback,
+        args=(destinations_list,),
+    )
+
+
+# ==============================================================================
+# KHUNG 4 TAB CHINH (STREAMLIT 1.66 STATEFUL TABS)
+# ==============================================================================
+tab_home, tab_catalog, tab_schedule, tab_history = st.tabs(
+    TAB_LABELS,
+    key="main_tab",
+    on_change="rerun",
+)
+tech_mode = bool(st.session_state.get("sb_tech_mode", False))
+
+
+# ------------------------------------------------------------------------------
+# TAB 1: TRANG CHU (TONG HOP DIEM DEN & QUAN AN AN TOAN)
+# ------------------------------------------------------------------------------
+if tab_home.open is not False:
+    with tab_home:
+        active_params = st.session_state.last_params or _build_active_params_from_cfg()
+        active_dest = active_params["destination"]
+
+        render_hero_banner(
+            dest=active_dest,
+            tech_mode=tech_mode,
+            rec_places=st.session_state.rec_places if st.session_state.is_submitted else [],
+        )
+
+        # Bang chon 4 che do du lich (Solo / Couple / Family / Random) mo hop thoai cau hoi
+        # Hien thi "Dang chon" theo trip_cfg de khi bam Solo/Couple/Family/Random the doi trang thai tuc thi
+        selected_cfg_mode_key = MODE_OPTIONS.get(
+            st.session_state["trip_cfg"].get("mode_label", ""),
+            active_params["mode"],
+        )
+        render_mode_selector_grid(current_mode_key=selected_cfg_mode_key, available_dests=destinations_list)
+
+        if not st.session_state.is_submitted:
+            st.markdown("#### Trải nghiệm nhanh trong 1 lần bấm")
+            preset_cols = st.columns(3, gap="medium")
+            for p_col, preset in zip(preset_cols, QUICK_PRESETS):
+                with p_col:
+                    with st.container(border=True):
+                        st.markdown(f"**{preset['title']}**")
+                        st.caption(preset["desc"])
+                        st.button(
+                            "Khám phá ngay",
+                            key=f"preset_btn_{preset['id']}",
+                            type="primary",
+                            width="stretch",
+                            on_click=apply_preset_callback,
+                            args=(preset, destinations_list),
+                        )
+
+            sh_c1, sh_c2 = st.columns([7, 3], vertical_alignment="bottom")
+            with sh_c1:
+                st.markdown("#### Một số điểm đến nổi bật tại Việt Nam")
+            with sh_c2:
+                st.button(
+                    f"Xem tất cả {catalog_total} điểm đến",
+                    key="welcome_open_catalog_btn",
+                    type="secondary",
+                    width="stretch",
+                    on_click=switch_tab_callback,
+                    args=(TAB_CATALOG,),
+                )
+            landmarks = get_showcase_landmarks()
+            if landmarks:
+                lm_cols = st.columns(len(landmarks), gap="medium")
+                for col, lm in zip(lm_cols, landmarks):
+                    with col:
+                        with st.container(border=True):
+                            if lm["image_src"]:
+                                safe_lm_name = html.escape(lm["name"])
+                                st.markdown(
+                                    f"<div class='place-photo-box' style='height:145px;'>"
+                                    f"<div class='place-photo-fallback'>{safe_lm_name}</div>"
+                                    f"<img src='{html.escape(lm['image_src'])}' onerror=\"this.style.display='none';\" alt='{safe_lm_name}' />"
+                                    f"</div>",
+                                    unsafe_allow_html=True,
+                                )
+                            st.markdown(f"**{lm['name']}**")
+                            st.markdown(
+                                f"<div class='tm-mode-desc'>{html.escape(lm['destination'])} — {html.escape(lm['subtitle'])}</div>",
+                                unsafe_allow_html=True,
+                            )
+                            if st.button(
+                                "Xem thông tin & nội dung",
+                                key=f"showcase_detail_btn_{lm['poi_id']}",
+                                type="secondary",
+                                width="stretch",
+                            ):
+                                show_place_detail_dialog(lm, tech_mode=tech_mode)
+
+            with st.container(border=True):
+                st.markdown("**Cách hệ thống chuẩn bị chuyến đi cho bạn**")
+                c_b1, c_b2, c_b3 = st.columns(3)
+                with c_b1:
+                    st.markdown(
+                        "**1. Hiểu đúng nhu cầu**\n\n"
+                        "Chọn nhóm đi cùng gia đình, người yêu hoặc một mình kết hợp mô tả mong muốn tự nhiên."
+                    )
+                with c_b2:
+                    st.markdown(
+                        "**2. Gợi ý điểm đến hợp gu**\n\n"
+                        "Chấm điểm mức độ phù hợp từ 21 đặc trưng du lịch để lọc ra những nơi đáng đi nhất."
+                    )
+                with c_b3:
+                    st.markdown(
+                        "**3. An toàn dị ứng & ngân sách**\n\n"
+                        "Rà soát từng món trong thực đơn để loại trừ thành phần dị ứng và giữ chi phí hợp lý."
+                    )
+
+        else:
+            api_errors = st.session_state.api_errors
+            allergens_list = active_params.get("allergens", [])
+            allergens_display = ", ".join(allergens_list) if allergens_list else "Không có"
+            active_mode = active_params["mode"]
+
+            if api_errors.get("input"):
+                st.error(f"Lỗi kiểm định thông tin đầu vào: {api_errors['input']}")
+
+            render_destination_preview_strip(active_dest=active_dest, tech_mode=tech_mode)
+
+            # Thanh tom tat ngu canh bang widget 1.66.1 thuan (khac phuc triet de P0-01)
+            with st.container(border=True, key="context_summary_card"):
+                k1, k2, k3, k4 = st.columns(4)
+                with k1:
+                    st.metric("Điểm đến", active_dest)
+                with k2:
+                    st.metric("Thời gian & Đoàn", f"{active_params['duration_days']} ngày · {active_params['group_size']} khách")
+                with k3:
+                    st.metric("Trần chi phí bữa ăn", f"{active_params['max_budget_per_meal']:,}đ")
+                with k4:
+                    st.metric("Dị ứng phòng ngừa", allergens_display)
+
+                with st.container(horizontal=True, wrap=True):
+                    st.badge(f"Chế độ: {MODE_LABELS_BY_KEY.get(active_mode, active_mode)}", color="blue")
+                    for t, w in st.session_state.tag_weights.items():
+                        label = TAG_DISPLAY_LABELS.get(t, t)
+                        badge_text = f"{label} (x{w:.1f})" if tech_mode else label
+                        st.badge(badge_text, color="primary" if w > 1.0 else "gray")
+                    for t in st.session_state.parsed_from_text:
+                        st.badge(f"Từ mô tả: {TAG_DISPLAY_LABELS.get(t, t)}", color="green")
+                    for t in st.session_state.excluded_from_text:
+                        st.badge(f"Đã loại trừ: {TAG_DISPLAY_LABELS.get(t, t)}", color="red")
+
+                if st.session_state.used_random_fallback:
+                    st.caption("Đang áp dụng bộ sở thích khám phá cân bằng cho chế độ tự do.")
+
+                if tech_mode:
+                    val_state = (
+                        "Hợp lệ qua POST /api/input/validate"
+                        if st.session_state.validated_context
+                        else "Chưa kiểm định qua Backend API"
+                    )
+                    st.caption(f"Trạng thái Module 1: {val_state}")
+
+            render_selection_dock()
+
+            # ------------------------------------------------------------------
+            # PHAN 1: DIA DIEM THAM QUAN (MODULE 3)
+            # ------------------------------------------------------------------
+            st.markdown(
+                "### Địa điểm tham quan phù hợp (Module 3 AI)"
+                if tech_mode
+                else "### Địa điểm tham quan dành cho bạn"
+            )
+            if tech_mode:
+                st.caption("Xếp hạng bằng Weighted Cosine Similarity dựa trên sở thích và trọng số chế độ từ Module 1.")
+            else:
+                st.caption("Sắp xếp theo mức độ phù hợp với sở thích và nhóm đồng hành của bạn.")
+
+            if api_errors.get("places"):
+                st.error(
+                    f"Không thể tải danh sách điểm tham quan từ Backend: {api_errors['places']}. "
+                    "Vui lòng chạy lệnh: backend\\.venv\\Scripts\\uvicorn backend.main:app --port 8000 --reload"
+                )
+            else:
+                rec_places = list(st.session_state.rec_places)
+                if not rec_places:
+                    st.warning(
+                        f"Không tìm thấy địa điểm tại {active_dest} trùng khớp trực tiếp với các sở thích đã chọn. "
+                        "Bạn có thể tham khảo toàn bộ địa điểm hiện có bên dưới hoặc chọn thêm sở thích ở thanh bên."
+                    )
+                    fallback_places = st.session_state.all_dest_places[:6]
+                    for row_start in range(0, len(fallback_places), 3):
+                        cols_fb = st.columns(3, gap="medium")
+                        for col_idx, p in enumerate(fallback_places[row_start : row_start + 3]):
+                            with cols_fb[col_idx]:
+                                render_place_card(
+                                    place=p,
+                                    idx=row_start + col_idx,
+                                    active_dest=active_dest,
+                                    active_mode=active_mode,
+                                    tech_mode=tech_mode,
+                                    is_fallback=True,
+                                )
+                else:
+                    ctrl_l, ctrl_r = st.columns([6, 4], vertical_alignment="center")
+                    with ctrl_l:
+                        sort_choice = st.segmented_control(
+                            "Sắp xếp địa điểm",
+                            options=["Độ phù hợp AI", "Đánh giá cao nhất"],
+                            default="Độ phù hợp AI",
+                            key="place_sort_mode",
+                            label_visibility="collapsed",
+                        )
+                    with ctrl_r:
+                        only_sel = st.toggle("Chỉ xem điểm đã chọn", key="place_only_selected")
+
+                    display_places = list(rec_places)
+                    min_r_flt = float(st.session_state.get("flt_min_rating", 0.0) or 0.0)
+                    vibe_flt = set(st.session_state.get("flt_vibe_tags", []) or [])
+                    if min_r_flt > 0.0:
+                        display_places = [p for p in display_places if float(p.get("rating", 0) or 0) >= min_r_flt]
+                    if vibe_flt:
+                        display_places = [
+                            p for p in display_places if vibe_flt.intersection(set(p.get("tags", []) or []))
+                        ]
+                    if sort_choice == "Đánh giá cao nhất":
+                        display_places.sort(key=lambda x: float(x.get("rating", 0) or 0), reverse=True)
+                    if only_sel:
+                        display_places = [
+                            p
+                            for p in display_places
+                            if str(p.get("id") or p.get("name", "")) in st.session_state.selected_places
+                        ]
+
+                    if not display_places:
+                        st.info("Không có địa điểm nào khớp với bộ lọc nhanh ở thanh bên trái hoặc mục đã chọn.")
+                    else:
+                        for row_start in range(0, len(display_places), 3):
+                            cols_p = st.columns(3, gap="medium")
+                            for col_idx, p in enumerate(display_places[row_start : row_start + 3]):
+                                with cols_p[col_idx]:
+                                    render_place_card(
+                                        place=p,
+                                        idx=row_start + col_idx,
+                                        active_dest=active_dest,
+                                        active_mode=active_mode,
+                                        tech_mode=tech_mode,
+                                        is_fallback=False,
+                                    )
+
+                    other_dest_places = [
+                        ap
+                        for ap in st.session_state.all_dest_places
+                        if ap.get("id") not in {rp.get("id") for rp in rec_places}
+                    ]
+                    if other_dest_places:
+                        exp_title = (
+                            f"Xem thêm {len(other_dest_places)} địa điểm khác tại {active_dest} (GET /api/places/)"
+                            if tech_mode
+                            else f"Khám phá thêm {len(other_dest_places)} địa điểm khác tại {active_dest}"
+                        )
+                        with st.expander(exp_title):
+                            for row_start in range(0, len(other_dest_places), 3):
+                                cols_o = st.columns(3, gap="medium")
+                                for col_idx, op in enumerate(other_dest_places[row_start : row_start + 3]):
+                                    with cols_o[col_idx]:
+                                        render_place_card(
+                                            place=op,
+                                            idx=row_start + col_idx,
+                                            active_dest=active_dest,
+                                            active_mode=active_mode,
+                                            tech_mode=tech_mode,
+                                            is_fallback=True,
+                                        )
+
+            st.divider()
+
+            # ------------------------------------------------------------------
+            # PHAN 2: QUAN AN AN TOAN Y TE & NGAN SACH (MODULE 2)
+            # ------------------------------------------------------------------
+            st.markdown(
+                "### Quán ăn an toàn y tế & ngân sách (Module 2)"
+                if tech_mode
+                else "### Quán ăn an toàn cho đoàn"
+            )
+            if tech_mode:
+                st.caption("Cắt tỉa cứng theo phép giao tập hợp chống dị ứng và trần ngân sách đầu người (POST /api/restaurants/prune-safe).")
+            else:
+                st.caption("Chỉ hiển thị những quán có thực đơn an toàn với dị ứng đã khai báo và không vượt trần mỗi bữa.")
+
+            if api_errors.get("restaurants"):
+                st.error(
+                    f"Không thể lọc nhà hàng an toàn từ Backend: {api_errors['restaurants']}. "
+                    "Vui lòng chạy lệnh: backend\\.venv\\Scripts\\uvicorn backend.main:app --port 8000 --reload"
+                )
+            else:
+                stats = st.session_state.restaurant_stats
+                if stats:
+                    total_cand = max(1, int(stats.get("total_candidates", 0) or 0))
+                    passed_cnt = int(stats.get("passed_count", 0) or 0)
+                    unsafe_cnt = int(stats.get("pruned_unsafe_count", 0) or 0)
+                    overbudget_cnt = int(stats.get("pruned_overbudget_count", 0) or 0)
+
+                    m1, m2, m3, m4 = st.columns(4)
+                    with m1:
+                        st.metric("Tổng quán khảo sát", f"{stats.get('total_candidates', 0)} quán", border=True)
+                    with m2:
+                        pass_rate = round((passed_cnt / total_cand) * 100) if stats.get("total_candidates") else 0
+                        st.metric("Quán đạt chuẩn", f"{passed_cnt} quán", delta=f"{pass_rate}% đạt", border=True)
+                    with m3:
+                        st.metric("Loại do dị ứng", f"{unsafe_cnt} quán", delta=f"-{unsafe_cnt}" if unsafe_cnt else "0", delta_color="inverse", border=True)
+                    with m4:
+                        st.metric("Loại vượt ngân sách", f"{overbudget_cnt} quán", delta=f"-{overbudget_cnt}" if overbudget_cnt else "0", delta_color="off", border=True)
+
+                    if stats.get("total_candidates", 0) > 0:
+                        st.progress(
+                            min(max(passed_cnt / total_cand, 0.0), 1.0),
+                            text=f"Tỷ lệ quán vượt qua kiểm định an toàn & ngân sách: {passed_cnt}/{stats['total_candidates']} quán ({pass_rate}%)",
+                        )
+
+                safe_restaurants = st.session_state.safe_restaurants
+                if not safe_restaurants:
+                    safe_dest_err = html.escape(str(active_dest))
+                    safe_alg_err = html.escape(allergens_display)
+                    st.markdown(
+                        f"<div class='tm-empty-box'>"
+                        f"<strong>Không tìm thấy quán ăn phù hợp đồng thời cả hai điều kiện tại {safe_dest_err}</strong><br/>"
+                        f"Mức trần <strong>{active_params['max_budget_per_meal']:,} VNĐ/bữa</strong> hoặc danh mục dị ứng "
+                        f"<strong>{safe_alg_err}</strong> đang loại bỏ toàn bộ ứng viên trong khu vực.<br/>"
+                        f"<strong>Gợi ý:</strong> Hãy bấm 'Chỉnh sửa thiết lập chuyến đi' ở thanh bên trái để tăng trần chi phí bữa ăn hoặc rà soát lại danh sách dị ứng."
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    col_filter, col_cnt = st.columns([7, 3], vertical_alignment="center")
+                    with col_filter:
+                        tier_filter = st.pills(
+                            "Phân loại mức độ an toàn",
+                            options=[
+                                "Tất cả quán đạt chuẩn",
+                                "100% An toàn tuyệt đối",
+                                "An toàn có điều kiện",
+                            ],
+                            default="Tất cả quán đạt chuẩn",
+                            label_visibility="collapsed",
+                        )
+
+                    if tier_filter == "100% An toàn tuyệt đối" or bool(st.session_state.get("flt_only_100_safe", False)):
+                        filtered_restaurants = [r for r in safe_restaurants if r.get("is_100_percent_safe")]
+                    elif tier_filter == "An toàn có điều kiện":
+                        filtered_restaurants = [r for r in safe_restaurants if not r.get("is_100_percent_safe")]
+                    else:
+                        filtered_restaurants = list(safe_restaurants)
+
+                    live_cap = int(st.session_state.get("flt_meal_cap", active_params.get("max_budget_per_meal", 150000)))
+                    live_min_r = float(st.session_state.get("flt_min_rating", 0.0) or 0.0)
+                    filtered_restaurants = [
+                        r
+                        for r in filtered_restaurants
+                        if int(r.get("avg_cost_per_person", 0) or 0) <= live_cap
+                        and float(r.get("rating", 0) or 0) >= live_min_r
+                    ]
+
+                    with col_cnt:
+                        st.caption(f"Đang hiển thị: {len(filtered_restaurants)} / {len(safe_restaurants)} quán")
+
+                    if not filtered_restaurants:
+                        st.info(
+                            f"Không có quán ăn nào khớp bộ lọc hiện tại tại {active_dest} "
+                            f"(trần lọc {live_cap:,}đ, đánh giá >= {live_min_r:.1f})."
+                        )
+                    else:
+                        for row_start in range(0, len(filtered_restaurants), 2):
+                            cols_r = st.columns(2, gap="medium")
+                            for col_idx, r in enumerate(filtered_restaurants[row_start : row_start + 2]):
+                                with cols_r[col_idx]:
+                                    render_restaurant_card(
+                                        restaurant=r,
+                                        idx=row_start + col_idx,
+                                        max_budget_per_meal=int(active_params.get("max_budget_per_meal", 0) or 0),
+                                        tech_mode=tech_mode,
+                                    )
+
+                local_foods = st.session_state.local_foods
+                if local_foods:
+                    food_title = (
+                        f"Đặc sản địa phương tại {active_dest} ({len(local_foods)} món — GET /api/foods/by-destination)"
+                        if tech_mode
+                        else f"Đặc sản địa phương nên biết tại {active_dest} ({len(local_foods)} món)"
+                    )
+                    with st.expander(food_title):
+                        if allergens_list:
+                            st.info(
+                                f"Lưu ý an toàn: Đây là danh sách đặc sản vùng miền để tham khảo. "
+                                f"Do đoàn có khai báo dị ứng ({allergens_display}), hãy ưu tiên chọn món từ các quán đã kiểm định ở trên."
+                            )
+                        shown_foods = local_foods[:6]
+                        for row_start in range(0, len(shown_foods), 3):
+                            cols_f = st.columns(3, gap="medium")
+                            for col_idx, food in enumerate(shown_foods[row_start : row_start + 3]):
+                                with cols_f[col_idx]:
+                                    with st.container(border=True):
+                                        st.markdown(f"**{food.get('name')}**")
+                                        st.badge(f"Đánh giá {food.get('rating', 0)}/5.0", color="orange")
+                                        desc_txt = str(food.get("description") or "")
+                                        st.caption(f"{desc_txt[:105]}..." if len(desc_txt) > 105 else desc_txt)
+
+
+# ------------------------------------------------------------------------------
+# TAB 2: KHO TOAN BO 315 DIEM DEN (THONG TIN & NOI DUNG CHI TIET)
+# ------------------------------------------------------------------------------
+if tab_catalog.open is not False:
+    with tab_catalog:
+        catalog_mode_key = MODE_OPTIONS.get(
+            st.session_state["trip_cfg"].get("mode_label", ""),
+            "family",
+        )
+        render_all_places_catalog_tab(
+            all_places=all_catalog_places,
+            active_mode=catalog_mode_key,
+            tech_mode=tech_mode,
+        )
+
+
+# ------------------------------------------------------------------------------
+# TAB 3: LICH TRINH CHI TIET & BAN GIAO MODULE 4
+# ------------------------------------------------------------------------------
+if tab_schedule.open is not False:
+    with tab_schedule:
+        st.markdown(
+            "### Quản lý lịch trình & Bàn giao tối ưu (Module 4)"
+            if tech_mode
+            else "### Lịch trình chuyến đi dự kiến"
+        )
+        if tech_mode:
+            st.caption("Tổng hợp địa điểm Module 3 và quán ăn an toàn Module 2 sẵn sàng bàn giao cho Simulated Annealing (Module 4).")
+        else:
+            st.caption("Xem lại các điểm đến và quán ăn an toàn đã chọn để sắp xếp khung giờ cho từng ngày.")
+
+        if not st.session_state.is_submitted and not st.session_state.selected_places and not st.session_state.selected_restaurants:
+            st.info(
+                "Hãy chọn một chế độ chuyến đi hoặc mở 'Chỉnh sửa thiết lập chuyến đi' ở thanh bên trái, "
+                "hoặc chọn điểm tham quan từ Kho 315 điểm đến để bắt đầu."
+            )
+            st.button("Quay về Trang chủ", type="primary", on_click=switch_tab_callback, args=("Trang chủ",))
+        else:
+            p_info = st.session_state.last_params or _build_active_params_from_cfg()
+            sel_places = list(st.session_state.selected_places.values())
+            sel_restaurants = list(st.session_state.selected_restaurants.values())
+            days_count = max(1, int(p_info.get("duration_days", 1)))
+            group_cnt = max(1, int(p_info.get("group_size", 1)))
+            budget_total = max(1, int(p_info.get("total_budget", 1)))
+
+            s1, s2, s3, s4 = st.columns(4)
+            with s1:
+                st.metric("Điểm đến", p_info.get("destination", ""), border=True)
+            with s2:
+                st.metric("Thời gian & Đoàn", f"{days_count}N · {group_cnt} người", border=True)
+            with s3:
+                st.metric("Điểm tham quan", f"{len(sel_places)} điểm", border=True)
+            with s4:
+                st.metric("Quán ăn an toàn", f"{len(sel_restaurants)} quán", border=True)
+
+            # Uoc tinh ngan sach an uong dua tren cac quan da chon
+            if sel_restaurants:
+                avg_meal_selected = sum(int(r.get("avg_cost_per_person", 0) or 0) for r in sel_restaurants) / len(sel_restaurants)
+                est_food_total = int(avg_meal_selected * group_cnt * days_count * 2)
+                ratio = min(1.0, est_food_total / budget_total)
+                st.progress(
+                    ratio,
+                    text=f"Dự toán chi phí ăn uống cả đoàn (~2 bữa/ngày): {est_food_total:,} VNĐ / {budget_total:,} VNĐ tổng ngân sách ({ratio * 100:.0f}%)",
+                )
+
+            act_c1, act_c2, act_c3 = st.columns([4, 3, 3])
+            with act_c1:
+                st.button(
+                    "Tự động chọn Top 3 địa điểm & Top 2 quán ăn",
+                    key="sched_autopick",
+                    type="primary",
+                    width="stretch",
+                    on_click=select_top_recommendations_callback,
+                )
+            with act_c2:
+                summary_txt = build_itinerary_text_summary(p_info, sel_places, sel_restaurants)
+                st.download_button(
+                    "Tải tóm tắt (.txt)",
+                    data=summary_txt.encode("utf-8"),
+                    file_name=f"lich_trinh_{p_info.get('destination', 'travelmate').lower().replace(' ', '_')}.txt",
+                    mime="text/plain",
+                    width="stretch",
+                )
+            with act_c3:
+                st.button(
+                    "Xóa toàn bộ đã chọn",
+                    key="sched_clear_all",
+                    width="stretch",
+                    on_click=clear_selections_callback,
+                    disabled=not (sel_places or sel_restaurants),
+                )
+
+            col_sp, col_sr = st.columns(2, gap="large")
+            with col_sp:
+                st.markdown("#### Điểm tham quan đã chọn")
+                if not sel_places:
+                    st.caption("Chưa có điểm tham quan nào. Hãy chọn tại Trang chủ hoặc bấm tự động chọn ở trên.")
+                else:
+                    for p in sel_places:
+                        p_key = str(p.get("id") or p.get("name", ""))
+                        with st.container(border=True):
+                            c_t, c_b = st.columns([8, 2], vertical_alignment="center")
+                            with c_t:
+                                score_txt = f" | Phù hợp: {p['score'] * 100:.0f}%" if p.get("score") is not None else ""
+                                st.markdown(f"**{p.get('name')}**")
+                                st.caption(f"{p.get('destination')} | Đánh giá: {p.get('rating', 0)}/5.0{score_txt}")
+                            with c_b:
+                                if st.button("Bỏ", key=f"sched_rm_p_{p_key}", width="stretch"):
+                                    del st.session_state.selected_places[p_key]
+                                    st.rerun()
+
+            with col_sr:
+                st.markdown("#### Quán ăn an toàn đã chọn")
+                if not sel_restaurants:
+                    st.caption("Chưa có quán ăn an toàn nào. Hãy chọn tại Trang chủ hoặc bấm tự động chọn ở trên.")
+                else:
+                    for r in sel_restaurants:
+                        r_key = str(r.get("id") or r.get("name", ""))
+                        with st.container(border=True):
+                            c_t, c_b = st.columns([8, 2], vertical_alignment="center")
+                            with c_t:
+                                badge_lbl = "100% An toàn" if r.get("is_100_percent_safe") else "An toàn có điều kiện"
+                                st.markdown(f"**{r.get('name')}**")
+                                st.caption(
+                                    f"{r.get('address')} | {r.get('avg_cost_per_person', 0):,} VNĐ/người | "
+                                    f"{badge_lbl} ({len(r.get('safe_dishes', []))} món an toàn)"
+                                )
+                            with c_b:
+                                if st.button("Bỏ", key=f"sched_rm_r_{r_key}", width="stretch"):
+                                    del st.session_state.selected_restaurants[r_key]
+                                    st.rerun()
+
+            st.divider()
+            st.markdown("#### Lịch trình gợi ý theo ngày (Bản xem trước)")
+            if not sel_places and not sel_restaurants:
+                st.info("Hãy chọn ít nhất 1 địa điểm hoặc quán ăn để hệ thống lên khung gợi ý Sáng / Trưa / Chiều / Tối theo ngày.")
+            else:
+                st.caption("Phân bổ nháp từ danh sách bạn đã chọn. Thuật toán tối ưu quãng đường sẽ hoàn thiện khung giờ chi tiết ở bước tiếp theo.")
+                preview_days = min(days_count, 5)
+                for d_idx in range(preview_days):
+                    morning_p = sel_places[(d_idx * 2) % len(sel_places)] if sel_places else None
+                    afternoon_p = sel_places[(d_idx * 2 + 1) % len(sel_places)] if len(sel_places) > 1 else None
+                    lunch_r = sel_restaurants[d_idx % len(sel_restaurants)] if sel_restaurants else None
+                    dinner_r = sel_restaurants[(d_idx + 1) % len(sel_restaurants)] if len(sel_restaurants) > 1 else lunch_r
+
+                    with st.container(border=True):
+                        st.markdown(f"**Ngày {d_idx + 1}**")
+                        dc1, dc2, dc3, dc4 = st.columns(4)
+                        with dc1:
+                            st.caption("Sáng (Tham quan)")
+                            st.write(morning_p.get("name") if morning_p else "Tự do nghỉ ngơi")
+                        with dc2:
+                            st.caption("Trưa (Ẩm thực an toàn)")
+                            st.write(lunch_r.get("name") if lunch_r else "Chưa gán quán")
+                        with dc3:
+                            st.caption("Chiều (Tham quan)")
+                            st.write(afternoon_p.get("name") if afternoon_p else "Khám phá tự do")
+                        with dc4:
+                            st.caption("Tối (Ẩm thực an toàn)")
+                            st.write(dinner_r.get("name") if dinner_r else "Chưa gán quán")
+
+            if tech_mode:
+                st.divider()
+                st.markdown("#### Khu vực Bản đồ & Dữ liệu bàn giao Module 4 (Simulated Annealing)")
+                handoff_payload = {
+                    "context": {
+                        "destination": p_info.get("destination"),
+                        "mode": p_info.get("mode"),
+                        "duration_days": p_info.get("duration_days"),
+                        "group_size": p_info.get("group_size"),
+                        "total_budget": p_info.get("total_budget"),
+                        "max_budget_per_meal": p_info.get("max_budget_per_meal"),
+                        "group_allergens": p_info.get("allergens", []),
+                        "tag_weights": st.session_state.tag_weights,
+                    },
+                    "selected_places": [
+                        {
+                            "id": p.get("id"),
+                            "name": p.get("name"),
+                            "score": p.get("score"),
+                            "tags": p.get("tags", []),
+                        }
+                        for p in sel_places
+                    ],
+                    "selected_safe_restaurants": [
+                        {
+                            "id": r.get("id"),
+                            "name": r.get("name"),
+                            "avg_cost_per_person": r.get("avg_cost_per_person"),
+                            "is_100_percent_safe": r.get("is_100_percent_safe"),
+                            "safe_dishes": [d.get("dish_name") for d in r.get("safe_dishes", [])],
+                        }
+                        for r in sel_restaurants
+                    ],
+                }
+                c_dl, _ = st.columns([3, 7])
+                with c_dl:
+                    st.download_button(
+                        "Tải JSON bàn giao Module 4",
+                        data=json.dumps(handoff_payload, ensure_ascii=False, indent=2).encode("utf-8"),
+                        file_name="travelmate_module4_handoff.json",
+                        mime="application/json",
+                        width="stretch",
+                    )
+                with st.expander("Xem cấu trúc dữ liệu JSON bàn giao Module 4"):
+                    st.json(handoff_payload)
+
+
+# ------------------------------------------------------------------------------
+# TAB 3: LICH SU CHUYEN DI (KHOI PHUC VA CHUYEN TAB TU DONG)
+# ------------------------------------------------------------------------------
+if tab_history.open is not False:
+    with tab_history:
+        st.markdown("### Lịch sử các chuyến đi đã tạo")
+        st.caption("Lưu lại toàn bộ các lần tìm kiếm trong phiên làm việc để bạn so sánh hoặc mở lại tức thì.")
+
+        history_list = st.session_state.trip_history
+        if not history_list:
+            st.info("Chưa có lịch sử chuyến đi nào được ghi nhận trong phiên hiện tại.")
+        else:
+            for h_idx, item in enumerate(history_list):
+                hp = item["params"]
+                allergens_txt = ", ".join(hp.get("allergens", [])) or "Không có"
+                with st.container(border=True):
+                    c_info, c_act = st.columns([8, 2], vertical_alignment="center")
+                    with c_info:
+                        multi_keys = list(item.get("multi_dest_results", {}).keys())
+                        dest_summary = " · ".join(multi_keys) if len(multi_keys) > 1 else hp.get("destination")
+                        st.markdown(
+                            f"**#{h_idx + 1} — {dest_summary} ({hp.get('duration_days')} ngày)** "
+                            f"• *Lúc {item.get('timestamp')}*"
+                        )
+                        st.caption(
+                            f"Chế độ: {hp.get('mode_label')} | Quy mô: {hp.get('group_size')} người | "
+                            f"Ngân sách: {hp.get('total_budget', 0):,} VNĐ (Trần/bữa: {hp.get('max_budget_per_meal', 0):,} VNĐ)"
+                        )
+                        with st.container(horizontal=True, wrap=True):
+                            if len(multi_keys) > 1:
+                                st.badge(f"So sánh Top {len(multi_keys)} tỉnh", color="blue")
+                            st.badge(f"{len(item.get('rec_places', []))} điểm tham quan", color="primary")
+                            st.badge(f"{len(item.get('safe_restaurants', []))} quán an toàn", color="green")
+                            if allergens_txt != "Không có":
+                                st.badge(f"Tránh: {allergens_txt}", color="red")
+                            for t in item.get("parsed_tags", [])[:4]:
+                                st.badge(TAG_DISPLAY_LABELS.get(t, t), color="gray")
+                    with c_act:
+                        st.button(
+                            "Mở lại kết quả",
+                            key=f"restore_hist_{h_idx}",
+                            type="primary",
+                            width="stretch",
+                            on_click=restore_history_callback,
+                            args=(item, destinations_list),
+                        )
+
+
+# ==============================================================================
+# HOP THOAI CAU HOI HANH TRINH & AN TOAN AM THUC (MO DUOC TU MOI TAB / SIDEBAR)
+# ==============================================================================
+if st.session_state.get("active_dialog_open", False):
+    show_preferences_dialog(destinations_list)

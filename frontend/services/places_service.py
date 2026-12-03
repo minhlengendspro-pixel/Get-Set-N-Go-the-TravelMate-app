@@ -7,7 +7,10 @@ dam bao 100% tinh chinh xac lich su, khong phu thuoc mang ngoai va tuyet doi kho
 import os
 import json
 import base64
-from typing import List, Dict, Any
+from functools import lru_cache
+from typing import List, Dict, Any, Optional
+
+from PIL import Image, ImageOps
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PLACES_DATA_PATH = os.path.abspath(os.path.join(CURRENT_DIR, "..", "..", "backend", "data", "places_enriched.json"))
@@ -149,6 +152,7 @@ PROVINCE_FALLBACK_IMAGES = {
 }
 
 
+@lru_cache(maxsize=96)
 def get_html_image_src(image_path_or_url: str) -> str:
     """
     Chuyen doi duong dan anh cuc bo thanh base64 data URI de the HTML <img src='...'>
@@ -171,13 +175,20 @@ def get_html_image_src(image_path_or_url: str) -> str:
     return image_path_or_url
 
 
-def get_authentic_image_path(poi_id: str, name: str, destination: str) -> str:
+def get_authentic_image_path(
+    poi_id: str,
+    name: str,
+    destination: str,
+    allow_province_fallback: bool = True,
+    allow_global_fallback: bool = True,
+) -> str:
     """
     Xac dinh duong dan file anh chinh goc tu thu muc frontend/assets/places/.
     Thu tu uu tien kiem tra:
     1. POI ID chinh xac tuyet doi (tranh hoan toan trung lap ten)
-    2. Tu khoa ten dai nhat (biển bãi cháy, công viên hạ long, tam cốc uu tien hon tu khoa ngan)
-    3. Tinh / Thanh pho du phong
+    2. Tu khoa ten dai nhat (bien bai chay, cong vien ha long, tam coc uu tien hon tu khoa ngan)
+    3. Tinh / Thanh pho du phong (neu cho phep)
+    4. Mac dinh toan he thong (neu cho phep)
     """
     poi_id_clean = str(poi_id).strip()
     name_clean = str(name).strip().lower()
@@ -200,36 +211,126 @@ def get_authentic_image_path(poi_id: str, name: str, destination: str) -> str:
                 return fpath
 
     # 3. Kiem tra theo Tinh / Thanh du phong
-    for prov, fname in PROVINCE_FALLBACK_IMAGES.items():
-        if prov in dest_clean:
-            fpath = os.path.join(ASSETS_DIR, fname)
-            if os.path.exists(fpath):
-                return fpath
+    if allow_province_fallback:
+        for prov, fname in PROVINCE_FALLBACK_IMAGES.items():
+            if prov in dest_clean:
+                fpath = os.path.join(ASSETS_DIR, fname)
+                if os.path.exists(fpath):
+                    return fpath
 
     # 4. Mac dinh toan he thong
-    default_path = os.path.join(ASSETS_DIR, "bana_hills.jpg")
-    return default_path if os.path.exists(default_path) else ""
+    if allow_global_fallback:
+        default_path = os.path.join(ASSETS_DIR, "bana_hills.jpg")
+        return default_path if os.path.exists(default_path) else ""
+
+    return ""
+
+
+@lru_cache(maxsize=1)
+def _read_places_json_cached() -> tuple:
+    """Doc va luu cache bo nho danh sach dia diem tu places_enriched.json."""
+    if not os.path.exists(PLACES_DATA_PATH):
+        return ()
+    try:
+        with open(PLACES_DATA_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return tuple(data) if isinstance(data, list) else ()
+    except Exception:
+        return ()
 
 
 def load_all_places() -> List[Dict[str, Any]]:
-    """Doc toan bo 315 dia diem tu file places_enriched.json."""
-    if not os.path.exists(PLACES_DATA_PATH):
-        return []
-    try:
-        with open(PLACES_DATA_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []
+    """Doc toan bo 315 dia diem tu file places_enriched.json (co cache)."""
+    return [dict(item) for item in _read_places_json_cached()]
 
 
-def get_place_image(name: str = "", destination: str = "", poi_id: str = "") -> tuple:
+def get_offline_destinations() -> List[str]:
+    """Lay danh sach 64 tinh/thanh chuan khop 100% voi CSDL Places khi Backend chua bat."""
+    all_places = load_all_places()
+    if all_places:
+        dests = sorted(
+            {str(p.get("destination", "")).strip() for p in all_places if p.get("destination")},
+            key=str.casefold,
+        )
+        if dests:
+            return dests
+    return [
+        "Đà Nẵng",
+        "Hà Nội",
+        "TP. Hồ Chí Minh",
+        "Khánh Hòa",
+        "Quảng Nam",
+        "Lâm Đồng",
+        "Thừa Thiên Huế",
+        "Kiên Giang",
+        "Ninh Bình",
+        "Quảng Ninh",
+    ]
+
+
+def get_place_metadata(poi_id: str = "", name: str = "") -> Dict[str, Any]:
+    """Tra cuu thong tin bo sung (reference_context, original_tags) tu places_enriched.json."""
+    all_places = load_all_places()
+    poi_clean = str(poi_id).strip()
+    name_clean = str(name).strip().lower()
+    for p in all_places:
+        if poi_clean and str(p.get("id", "")).strip() == poi_clean:
+            return p
+        if name_clean and str(p.get("name", "")).strip().lower() == name_clean:
+            return p
+    return {}
+
+
+def get_place_image(
+    name: str = "",
+    destination: str = "",
+    poi_id: str = "",
+    remote_url: str = "",
+) -> tuple:
     """
-    Lay duong dan anh thuc te va base64 URI cua dia diem tham quan.
-    Tra ve tuple: (auth_path, data_uri)
+    Lay duong dan anh thuc te va base64 URI (hoac URL) cua dia diem tham quan.
+    Uu tien:
+    1. Anh chinh goc theo POI ID hoac tu khoa dia danh trong assets/places/
+    2. URL anh tu MongoDB (neu la link thuc te, khong phai thumbnail mo)
+    3. Anh du phong cua tinh hoac anh URL goc
+    Tra ve tuple: (img_source, render_src)
     """
-    auth_path = get_authentic_image_path(poi_id, name, destination)
-    if auth_path:
-        return auth_path, get_html_image_src(auth_path)
+    exact_local = get_authentic_image_path(
+        poi_id,
+        name,
+        destination,
+        allow_province_fallback=False,
+        allow_global_fallback=False,
+    )
+    if exact_local:
+        return exact_local, get_html_image_src(exact_local)
+
+    clean_remote = str(remote_url or "").strip()
+    if clean_remote.startswith("http") and "encrypted-tbn" not in clean_remote:
+        return clean_remote, clean_remote
+
+    province_local = get_authentic_image_path(
+        poi_id,
+        name,
+        destination,
+        allow_province_fallback=True,
+        allow_global_fallback=False,
+    )
+    if province_local:
+        return province_local, get_html_image_src(province_local)
+
+    if clean_remote.startswith("http"):
+        return clean_remote, clean_remote
+
+    fallback_path = get_authentic_image_path(
+        poi_id,
+        name,
+        destination,
+        allow_province_fallback=True,
+        allow_global_fallback=True,
+    )
+    if fallback_path:
+        return fallback_path, get_html_image_src(fallback_path)
     return "", ""
 
 
@@ -272,3 +373,297 @@ def get_featured_places(destination: str = "Đà Nẵng", limit: int = 3) -> Lis
 
     # Lam giau anh chinh goc cho tung dia diem
     return [enrich_place_image(p) for p in selected]
+
+
+@lru_cache(maxsize=64)
+def _load_cropped_local_image(img_path: str, width: int = 640, height: int = 380) -> Any:
+    """Doc va crop anh cuc bo theo ty le co dinh 16:10 bang Pillow de hien thi dong deu qua st.image."""
+    if not img_path or not os.path.exists(img_path):
+        return None
+    try:
+        with Image.open(img_path) as im:
+            rgb_im = im.convert("RGB")
+            return ImageOps.fit(rgb_im, (width, height), method=Image.Resampling.LANCZOS)
+    except Exception:
+        return None
+
+
+def get_cropped_place_image(
+    name: str = "",
+    destination: str = "",
+    poi_id: str = "",
+    remote_url: str = "",
+    width: int = 640,
+    height: int = 380,
+) -> Any:
+    """Tra ve doi tuong PIL.Image (da crop dong deu) cho anh cuc bo hoac URL goc cho st.image thuan."""
+    raw_source, _ = get_place_image(
+        name=name,
+        destination=destination,
+        poi_id=poi_id,
+        remote_url=remote_url,
+    )
+    if not raw_source:
+        return None
+    if os.path.exists(raw_source):
+        cropped = _load_cropped_local_image(raw_source, width=width, height=height)
+        return cropped if cropped is not None else raw_source
+    return raw_source
+
+
+def get_showcase_landmarks() -> List[Dict[str, Any]]:
+    """Tra ve 4 dia danh tieu bieu co san anh HD cuc bo va day du mo ta, boi canh tu 315 diem."""
+    curated = [
+        {
+            "poi_id": "P211",
+            "name": "Bà Nà Hills",
+            "destination": "Đà Nẵng",
+            "subtitle": "Tổ hợp nghỉ dưỡng trên đỉnh núi và công viên giải trí gia đình.",
+        },
+        {
+            "poi_id": "P051",
+            "name": "Quần thể Tràng An",
+            "destination": "Ninh Bình",
+            "subtitle": "Di sản văn hóa và thiên nhiên thế giới giữa sông nước non cao.",
+        },
+        {
+            "poi_id": "P076",
+            "name": "Phố cổ Hội An",
+            "destination": "Quảng Nam",
+            "subtitle": "Kiến trúc cổ truyền thống, ẩm thực đặc sắc và nhịp sống an yên.",
+        },
+        {
+            "poi_id": "P086",
+            "name": "Vịnh Hạ Long",
+            "destination": "Quảng Ninh",
+            "subtitle": "Kỳ quan biển đảo đá vôi hùng vĩ phù hợp du ngoạn và nghỉ dưỡng.",
+        },
+    ]
+    results: List[Dict[str, Any]] = []
+    for item in curated:
+        meta = get_place_metadata(poi_id=item["poi_id"], name=item["name"])
+        img_path, img_src = get_place_image(
+            name=item["name"],
+            destination=item["destination"],
+            poi_id=item["poi_id"],
+        )
+        img_obj = get_cropped_place_image(
+            name=item["name"],
+            destination=item["destination"],
+            poi_id=item["poi_id"],
+        )
+        results.append(
+            {
+                **meta,
+                **item,
+                "id": meta.get("id") or item["poi_id"],
+                "rating": meta.get("rating", 4.7),
+                "category": meta.get("category", "sightseeing"),
+                "tags": list(meta.get("tags", [])),
+                "description": meta.get("description") or item["subtitle"],
+                "reference_context": meta.get("reference_context", ""),
+                "image_path": img_path,
+                "image_src": img_src,
+                "image_obj": img_obj,
+            }
+        )
+    return results
+
+
+# ==============================================================================
+# GOI Y DIEM DEN LINH HOAT THEO VUNG MIEN & SO THICH (PHUONG AN 1 - THUAN FRONTEND)
+# ==============================================================================
+VIETNAM_REGIONS: Dict[str, List[str]] = {
+    "Miền Bắc": [
+        "Bắc Giang", "Bắc Kạn", "Bắc Ninh", "Cao Bằng", "Điện Biên", "Hà Giang",
+        "Hà Nam", "Hà Nội", "Hải Dương", "Hải Phòng", "Hòa Bình", "Hưng Yên",
+        "Lai Châu", "Lạng Sơn", "Lào Cai", "Nam Đinh", "Ninh Bình", "Phú Thọ",
+        "Quang Ninh", "Quảng Ninh", "Sơn La", "Thái Bình", "Thái Nguyên",
+        "Tuyên Quang", "Vĩnh Phúc", "Yên Bái",
+    ],
+    "Miền Trung & Tây Nguyên": [
+        "Bình Định", "Bình Thuận", "Đà Nẵng", "Đắk Lắk", "Đắk Nông", "Gia Lai",
+        "Hà Tĩnh", "Khánh Hòa", "Kon Tum", "Lâm Đồng", "Nghệ An", "Ninh Thuận",
+        "Phú Yên", "Quảng Bình", "Quảng Nam", "Quảng Ngãi", "Quảng Trị",
+        "Thanh Hóa", "Thừa Thiên Huế",
+    ],
+    "Miền Nam": [
+        "An Giang", "Bà Rịa - Vũng Tàu", "Bạc Liêu", "Bến Tre", "Bình Dương",
+        "Bình Phước", "Cà Mau", "Cần Thơ", "Đồng Nai", "Đồng Tháp", "Hậu Giang",
+        "Kiên Giang", "Long An", "Sóc Trăng", "Tây Ninh", "Tiền Giang",
+        "TP. Hồ Chí Minh", "Trà Vinh", "Vĩnh Long",
+    ],
+}
+
+
+def get_destinations_by_region(region_name: str, all_destinations: List[str]) -> List[str]:
+    """
+    Loc danh sach tinh/thanh theo vung mien chon san.
+    Neu chon 'Toàn quốc (Cả 3 miền)' thi tra ve toan bo danh sach.
+    """
+    if region_name not in VIETNAM_REGIONS:
+        return [d for d in all_destinations if d != "Quang Ninh"]
+
+    allowed = {name.strip().casefold() for name in VIETNAM_REGIONS[region_name]}
+    filtered = [d for d in all_destinations if d.strip().casefold() in allowed]
+    return filtered or list(all_destinations)
+
+
+def rank_candidate_destinations(
+    candidate_destinations: List[str],
+    interests: List[str],
+    mode_weights: Optional[Dict[str, float]] = None,
+    top_n: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Xep hang so bo cac tinh/thanh phu hop nhat voi so thich cua nguoi dung (de chon Top 3 gui API Backend).
+    Diem tra ve duoc chuan hoa trong khoang [0.0, 1.0] (hien thi 0% - 100%) de sinh vien de hieu va trinh bay:
+    1. Moi dia diem tinh ti le khop so thich (co trong so che do) + diem che do + diem danh gia (rating/5.0).
+    2. Diem dai dien cua tinh = 85% trung binh 3 dia diem cao nhat + 15% ti le so dia diem phu hop trong tinh.
+    3. Sap xep giam dan theo score va tra ve Top N tinh kem danh sach nhan trung khop.
+    """
+    all_places = load_all_places()
+    if not all_places or not candidate_destinations:
+        return [{"destination": d, "score": 0.0, "matched_tags": [], "matched_places_count": 0, "total_places": 0} for d in candidate_destinations[:top_n]]
+
+    user_tags = {str(t).strip().casefold() for t in interests if str(t).strip()}
+    weights = {str(k).strip().casefold(): float(v) for k, v in (mode_weights or {}).items()}
+    allowed_dests = {d.strip().casefold(): d for d in candidate_destinations}
+
+    max_tag_weight = sum(weights.get(t, 1.0) for t in user_tags)
+    bonus_weight_tags = [k for k, w in weights.items() if w > 1.0 and k not in user_tags]
+    max_bonus_weight = sum(weights[k] - 1.0 for k in bonus_weight_tags)
+
+    # Gom dia diem theo tung tinh ung vien
+    places_by_dest: Dict[str, List[Dict[str, Any]]] = {d: [] for d in candidate_destinations}
+    for p in all_places:
+        dest_raw = str(p.get("destination", "")).strip()
+        dest_key = dest_raw.casefold()
+        if dest_key in allowed_dests:
+            canonical_name = allowed_dests[dest_key]
+            places_by_dest[canonical_name].append(p)
+
+    ranked: List[Dict[str, Any]] = []
+    for dest_name, dest_places in places_by_dest.items():
+        if not dest_places:
+            continue
+
+        place_scores: List[float] = []
+        matched_tag_union = set()
+        matched_count = 0
+
+        for p in dest_places:
+            p_tags = {str(t).strip().casefold() for t in p.get("tags", []) if str(t).strip()}
+            matched_here = user_tags & p_tags
+            if matched_here:
+                matched_count += 1
+                matched_tag_union.update(matched_here)
+
+            tag_ratio = (
+                sum(weights.get(t, 1.0) for t in matched_here) / max_tag_weight
+                if max_tag_weight > 0
+                else 0.0
+            )
+            mode_fit = (
+                sum(weights[t] - 1.0 for t in (set(bonus_weight_tags) & p_tags)) / max_bonus_weight
+                if max_bonus_weight > 0
+                else 0.0
+            )
+            try:
+                rating_val = float(str(p.get("rating", 0)).split("/")[0].replace(",", ".").strip() or 0)
+            except Exception:
+                rating_val = 0.0
+            rating_norm = min(max(rating_val, 0.0), 5.0) / 5.0
+
+            if max_tag_weight > 0:
+                p_score = 0.80 * tag_ratio + 0.10 * mode_fit + 0.10 * rating_norm
+            else:
+                p_score = 0.60 * mode_fit + 0.40 * rating_norm
+            place_scores.append(min(1.0, p_score))
+
+        # Ket hop chat luong Top 3 dia diem tieu bieu (85%) + do phu so dia diem hop trong tinh (15%)
+        place_scores.sort(reverse=True)
+        top_slice = place_scores[:3]
+        avg_top3 = sum(top_slice) / len(top_slice) if top_slice else 0.0
+        coverage_ratio = matched_count / len(dest_places)
+        dest_score = round(min(1.0, 0.85 * avg_top3 + 0.15 * coverage_ratio), 3)
+
+        ranked.append(
+            {
+                "destination": dest_name,
+                "score": dest_score,
+                "matched_tags": sorted(matched_tag_union),
+                "matched_places_count": matched_count,
+                "total_places": len(dest_places),
+            }
+        )
+
+    ranked.sort(key=lambda item: (item["score"], item["matched_places_count"]), reverse=True)
+    return ranked[:top_n]
+
+
+def _parse_rating_value(raw_rating: Any) -> float:
+    """Chuyen gia tri rating dang '4.6/5' hoac so thanh float de sap xep."""
+    try:
+        return float(str(raw_rating or 0).split("/")[0].replace(",", ".").strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def filter_catalog_places(
+    places: List[Dict[str, Any]],
+    search_query: str = "",
+    region_name: str = "Toàn quốc (Cả 3 miền)",
+    province_name: str = "Tất cả tỉnh thành",
+    tag_filter: str = "Tất cả chủ đề",
+    sort_mode: str = "Mặc định (P001–P315)",
+) -> List[Dict[str, Any]]:
+    """
+    Loc va sap xep kho 315 dia diem theo tu khoa, vung mien, tinh/thanh va nhan chu de.
+    Thich hop cho sinh vien nam nhat doc hieu va trinh bay luong tim kiem du lieu tinh.
+    """
+    allowed_provinces = None
+    if region_name in VIETNAM_REGIONS:
+        allowed_provinces = {d.strip().casefold() for d in VIETNAM_REGIONS[region_name]}
+
+    query_cf = str(search_query or "").strip().casefold()
+    prov_cf = str(province_name or "").strip().casefold()
+    tag_cf = str(tag_filter or "").strip().casefold()
+
+    filtered: List[Dict[str, Any]] = []
+    for p in places:
+        dest = str(p.get("destination", "")).strip()
+        dest_cf = dest.casefold()
+        if allowed_provinces is not None and dest_cf not in allowed_provinces:
+            continue
+        if province_name and province_name != "Tất cả tỉnh thành" and dest_cf != prov_cf:
+            continue
+
+        place_tags = [str(t).strip().casefold() for t in p.get("tags", []) if str(t).strip()]
+        if tag_filter and tag_filter != "Tất cả chủ đề" and tag_cf not in place_tags:
+            continue
+
+        if query_cf:
+            searchable = " ".join(
+                [
+                    str(p.get("id", "")),
+                    str(p.get("name", "")),
+                    dest,
+                    str(p.get("description", "")),
+                    str(p.get("reference_context", "")),
+                    " ".join(place_tags),
+                ]
+            ).casefold()
+            if query_cf not in searchable:
+                continue
+
+        filtered.append(p)
+
+    if sort_mode == "Đánh giá cao nhất":
+        filtered.sort(key=lambda item: _parse_rating_value(item.get("rating")), reverse=True)
+    elif sort_mode == "Tên A -> Z":
+        filtered.sort(key=lambda item: str(item.get("name", "")).casefold())
+    elif sort_mode == "Theo tỉnh thành":
+        filtered.sort(key=lambda item: (str(item.get("destination", "")).casefold(), str(item.get("name", "")).casefold()))
+
+    return filtered
