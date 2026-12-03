@@ -3,8 +3,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Literal
 
-from backend.services.place_recommendation import recommend_places
-from backend.services.place_data import (
+from services.place_recommendation import recommend_places
+from services.place_data import (
     get_places_by_destination,
     get_all_destinations
 )

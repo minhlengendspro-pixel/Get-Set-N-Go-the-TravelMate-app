@@ -1,13 +1,26 @@
 
 import re
+
 from backend.database import db
+from backend.models.schemas import PlaceSchema
+
+
+# Kết nối collection Places trong MongoDB
+places_collection = db["Places"]
 
 
 def clean_rating(value):
     """
-    Chuyển rating từ '4.5/5' thành 4.5.
-    Rating không hợp lệ sẽ trả về 0.0.
+    Chuẩn hóa rating về kiểu float trong khoảng 0-5.
+    Ví dụ: '4.5/5' -> 4.5
+    Rating không hợp lệ -> 0.0
     """
+
+    if value is None:
+        return 0.0
+
+    if isinstance(value, bool):
+        return 0.0
 
     if isinstance(value, (int, float)):
         rating = float(value)
@@ -31,21 +44,28 @@ def clean_rating(value):
 
 
 def get_places_by_destination(destination: str | None = None):
-    collection = db["Places"]
+    """
+    Lấy địa điểm theo tỉnh/thành.
+    Nếu destination không được truyền hoặc để trống,
+    lấy toàn bộ địa điểm trong MongoDB.
+    """
 
-    # Nếu có tỉnh/thành thì lọc theo tỉnh/thành.
-    # Nếu không có thì lấy toàn bộ địa điểm.
+    if destination is not None and not isinstance(destination, str):
+        raise ValueError("Destination phải là chuỗi")
+
     if destination and destination.strip():
+        destination = destination.strip()
+
         query = {
             "destination": {
-                "$regex": f"^{re.escape(destination.strip())}$",
+                "$regex": f"^{re.escape(destination)}$",
                 "$options": "i"
             }
         }
     else:
         query = {}
 
-    cursor = collection.find(query)
+    cursor = places_collection.find(query)
 
     places = []
 
@@ -61,30 +81,47 @@ def get_places_by_destination(destination: str | None = None):
             if tag is not None and str(tag).strip()
         ]
 
-        normalized_place = {
-            "id": str(place.get("id", "")),
+        place_data = {
+            "id": str(place.get("id") or place.get("_id", "")),
             "name": place.get("name", ""),
             "destination": place.get("destination", ""),
-            "category": place.get("category"),
-            "description": place.get("description", ""),
+            "description": place.get("description"),
+            "category": place.get("category") or "sightseeing",
+            "rating": clean_rating(place.get("rating")),
+
+            # Ưu tiên image_url, nếu rỗng hoặc None thì lấy image
+            "image_url": place.get("image_url") or place.get("image"),
+
             "tags": tags,
-            "rating": clean_rating(place.get("rating", 0)),
-            "image_url": place.get("image", "")
+            "latitude": place.get("latitude"),
+            "longitude": place.get("longitude")
         }
 
-        places.append(normalized_place)
+        validated_place = PlaceSchema(**place_data)
+
+        places.append(validated_place.model_dump())
 
     return places
-def get_all_destinations():
-    collection = db["Places"]
 
-    destinations = collection.distinct("destination")
+
+def get_all_destinations():
+    """
+    Lấy danh sách tỉnh/thành không trùng lặp.
+    """
+
+    destinations = places_collection.distinct("destination")
 
     return sorted(
         {
             str(destination).strip()
             for destination in destinations
-            if destination and str(destination).strip()
+            if isinstance(destination, str)
+            and destination.strip()
         },
         key=str.casefold
     )
+
+
+# Giữ tên hàm cũ để tương thích với frontend
+def get_available_destinations():
+    return get_all_destinations()

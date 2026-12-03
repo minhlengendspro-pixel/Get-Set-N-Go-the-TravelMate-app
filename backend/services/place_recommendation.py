@@ -3,7 +3,7 @@ from sklearn.preprocessing import MultiLabelBinarizer
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 
-from backend.config.mode_config import (
+from config.mode_config import (
     get_tag_weight,
     MODE_TAG_WEIGHT
 )

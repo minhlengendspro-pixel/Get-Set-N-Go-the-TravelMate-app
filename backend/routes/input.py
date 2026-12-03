@@ -58,20 +58,25 @@ def create_preferences(request: InputContextRequest):
         request,
         context
     )
-    uri = os.getenv("TRAVELMATE_MONGO_URI")
+    if "TRAVELMATE_MONGO_URI" in os.environ:
+        uri = os.environ.get("TRAVELMATE_MONGO_URI")
+    else:
+        uri = os.getenv("MONGO_URI")
     if not uri:
         raise HTTPException(
             status_code = 503,
             detail= "Chưa kết nối cấu hình MongoDB"
         )
+    db_name = os.getenv("DATABASE_NAME", "get_set_n_go_db")
+    collection_name = os.getenv("PREFERENCES_COLLECTION", "User_Preferences_Test")
     try:
         # Sử dụng with để đóng MongoClient tự động sau khi thoát khỏi khối
         with MongoClient(
             uri,
             serverSelectionTimeoutMS=5000
         ) as client:
-            db = client["get_set_n_go_db"]
-            collection = db["User_Preferences_Test"]
+            db = client[db_name]
+            collection = db[collection_name]
             preference_id = save_preferences(
                 preferences,
                 collection
