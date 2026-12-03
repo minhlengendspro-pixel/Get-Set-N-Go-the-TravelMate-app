@@ -2,8 +2,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from services.place_data import get_places_by_destination
-from services.random_challenge import run_random_challenge
+from backend.services.place_data import get_places_by_destination
+from backend.services.random_challenge import run_random_challenge
 
 
 router = APIRouter(

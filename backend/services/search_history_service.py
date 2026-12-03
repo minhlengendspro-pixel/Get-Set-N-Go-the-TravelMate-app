@@ -1,7 +1,7 @@
 
 from bson import ObjectId
-from database import db
-from models.search_history import SearchHistorySchema
+from backend.database import db
+from backend.models.search_history import SearchHistorySchema
 
 
 collection = db["Search_History"]

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 from typing import Any, Dict
-from models.schemas import SafetyPruneRequest, SafetyPruneResponse
-from services.hard_pruning import prune_restaurants
+from backend.models.schemas import SafetyPruneRequest, SafetyPruneResponse
+from backend.services.hard_pruning import prune_restaurants
 
 router = APIRouter(prefix="/api/restaurants", tags=["Restaurants"])
 

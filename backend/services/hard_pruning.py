@@ -10,16 +10,17 @@ from typing import List, Set, Iterable, Optional, Dict, Any, Union
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
+PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
 
 try:
-    from database import db
+    from backend.database import db
 except Exception:
     db = None
 
 try:
-    from models.schemas import SafetyPruneRequest, SafetyPruneResponse, EvaluatedRestaurant
+    from backend.models.schemas import SafetyPruneRequest, SafetyPruneResponse, EvaluatedRestaurant
 except Exception:
     SafetyPruneRequest = None
     SafetyPruneResponse = None

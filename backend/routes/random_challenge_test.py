@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from services.random_challenge import run_random_challenge
+from backend.services.random_challenge import run_random_challenge
 
 
 logger = logging.getLogger(__name__)

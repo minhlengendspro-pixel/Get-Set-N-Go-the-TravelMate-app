@@ -1,5 +1,5 @@
 
-from services.scheduler import generate_schedule
+from backend.services.scheduler import generate_schedule
 
 
 def extract_list(result, key):
@@ -79,11 +79,19 @@ def run_scheduler(
         "safe_dishes"
     )
 
-    # 4. Lấy dữ liệu nhà hàng từ TV3
-    restaurants = extract_list(
-        tv3_result,
-        "restaurants"
+    # 4. Lấy dữ liệu nhà hàng (hỗ trợ cả key "restaurants" lẫn "safe_restaurants" từ Module 2)
+    restaurants = (
+        extract_list(tv3_result, "restaurants")
+        or extract_list(tv3_result, "safe_restaurants")
     )
+
+    if not safe_dishes and restaurants:
+        safe_dishes = [
+            dish
+            for restaurant in restaurants
+            if isinstance(restaurant, dict)
+            for dish in restaurant.get("safe_dishes", [])
+        ]
 
     # 5. Giữ nguyên dữ liệu gốc của nhà hàng
     restaurants = [

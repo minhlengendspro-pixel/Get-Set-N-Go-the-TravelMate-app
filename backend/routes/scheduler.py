@@ -1,8 +1,8 @@
 
 from fastapi import APIRouter, HTTPException
 
-from models.scheduler import SchedulerRequest
-from services.scheduler_pipeline import run_scheduler
+from backend.models.scheduler import SchedulerRequest
+from backend.services.scheduler_pipeline import run_scheduler
 
 
 router = APIRouter(

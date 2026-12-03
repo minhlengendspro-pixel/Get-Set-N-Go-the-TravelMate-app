@@ -3,7 +3,7 @@ import copy
 import math
 import random
 
-from services.scheduler_fitness import calculate_fitness
+from backend.services.scheduler_fitness import calculate_fitness
 
 
 def generate_neighbor(schedule: list) -> list:

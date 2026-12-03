@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from typing import List, Optional
-from database import db
-from models.schemas import FoodSchema
+from backend.database import db
+from backend.models.schemas import FoodSchema
 
 router = APIRouter(prefix="/api/foods", tags=["Foods"])
 

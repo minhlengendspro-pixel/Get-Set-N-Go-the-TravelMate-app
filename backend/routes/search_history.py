@@ -1,9 +1,9 @@
 
 from fastapi import APIRouter, HTTPException, Query
 
-from models.search_history import SearchHistorySchema
+from backend.models.search_history import SearchHistorySchema
 
-from services.search_history_service import (
+from backend.services.search_history_service import (
     create_search_history,
     get_search_history,
     get_search_history_detail
