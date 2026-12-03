@@ -1,13 +1,14 @@
 """
 MODULE CLIENT GIAO TIEP REST API
-Chuyen trach ket noi va gui yeu cau tu Streamlit sang FastAPI Backend cho ca 3 module:
-- Thanh vien 1: POST /api/input/validate
+Chuyen trach ket noi va gui yeu cau tu Streamlit sang FastAPI Backend cho ca 4 module:
+- Thanh vien 1: POST /api/input/validate, POST /api/input/preferences
 - Thanh vien 2: POST /api/restaurants/prune-safe, GET /api/foods/by-destination/{destination}
 - Thanh vien 3: GET /api/places/destinations, GET /api/places/, POST /api/places/recommend
+- Thanh vien 4: POST /api/random-challenge/, POST /api/scheduler/, GET/POST /api/search-history/
 """
 import requests
 from typing import Dict, Any, Optional, List
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 BACKEND_BASE_URL = "http://127.0.0.1:8000"
 
@@ -267,6 +268,236 @@ def fetch_foods_by_destination(destination: str, timeout: int = 10) -> Dict[str,
         return {
             "success": False,
             "data": [],
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def build_google_maps_url(name: str, destination: str = "", address: str = "") -> str:
+    """Tao duong dan tim kiem dia diem / nha hang tren Google Maps."""
+    parts = [p.strip() for p in (name, address, destination) if p and str(p).strip()]
+    query = " ".join(parts) if parts else "Việt Nam"
+    return f"https://www.google.com/maps/search/?api=1&query={quote_plus(query)}"
+
+
+def save_user_preferences(
+    destination: str,
+    mode: str,
+    interests: List[str],
+    budget: Optional[int],
+    duration: int,
+    allergies: List[str],
+    user_text: str = "",
+    timeout: int = 8,
+) -> Dict[str, Any]:
+    """
+    Luu so thich chuyen di vao MongoDB qua Module 1:
+    POST /api/input/preferences
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/input/preferences"
+    payload = {
+        "destination": destination.strip(),
+        "mode": mode,
+        "interests": interests or [],
+        "budget": budget,
+        "duration": duration,
+        "allergies": allergies or [],
+        "user_text": user_text.strip() if user_text else "",
+    }
+    try:
+        response = requests.post(endpoint, json=payload, timeout=timeout)
+        if response.status_code in (200, 201):
+            res_json = response.json()
+            return {
+                "success": True,
+                "data": res_json.get("data", {}),
+                "message": res_json.get("message", "Preferences saved successfully"),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Lỗi lưu sở thích (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": None,
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def fetch_random_challenge(destination: str, timeout: int = 15) -> Dict[str, Any]:
+    """
+    Goi tinh nang Random Challenge (Module 4):
+    POST /api/random-challenge/
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/random-challenge/"
+    payload = {"destination": destination.strip()}
+    try:
+        response = requests.post(endpoint, json=payload, timeout=timeout)
+        if response.status_code == 200:
+            res_json = response.json()
+            return {
+                "success": True,
+                "data": res_json.get("data", {}),
+                "destination": res_json.get("destination", destination),
+                "total": res_json.get("total", 0),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Lỗi Random Challenge (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": None,
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def create_travel_schedule(
+    input_context: Dict[str, Any],
+    places: List[Dict[str, Any]],
+    tv2_result: Optional[Any] = None,
+    tv3_result: Optional[Any] = None,
+    timeout: int = 15,
+) -> Dict[str, Any]:
+    """
+    Tao lich trinh phan bo theo ngay qua Module 4 Scheduler:
+    POST /api/scheduler/
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/scheduler/"
+    payload = {
+        "input_context": input_context,
+        "places": places or [],
+        "tv2_result": tv2_result if tv2_result is not None else {"safe_dishes": []},
+        "tv3_result": tv3_result if tv3_result is not None else {"restaurants": []},
+    }
+    try:
+        response = requests.post(endpoint, json=payload, timeout=timeout)
+        if response.status_code == 200:
+            return {
+                "success": True,
+                "data": response.json(),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Lỗi tạo lịch trình (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": None,
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def save_search_history(
+    keyword: str,
+    destination: Optional[str],
+    search_type: str,
+    request_data: Optional[Dict[str, Any]] = None,
+    result_data: Any = None,
+    timeout: int = 8,
+) -> Dict[str, Any]:
+    """
+    Luu lich su tim kiem / lich trinh len MongoDB (Module 4):
+    POST /api/search-history/
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/search-history/"
+    payload = {
+        "keyword": (keyword or destination or "TravelMate").strip(),
+        "destination": destination,
+        "search_type": search_type,
+        "request_data": request_data or {},
+        "result_data": result_data,
+    }
+    try:
+        response = requests.post(endpoint, json=payload, timeout=timeout)
+        if response.status_code in (200, 201):
+            res_json = response.json()
+            return {
+                "success": True,
+                "data": res_json.get("data", {}),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Lỗi lưu lịch sử (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": None,
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def fetch_search_history(
+    limit: int = 50,
+    search_type: Optional[str] = None,
+    timeout: int = 8,
+) -> Dict[str, Any]:
+    """
+    Tai danh sach lich su tim kiem tu MongoDB (Module 4):
+    GET /api/search-history/
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/search-history/"
+    params: Dict[str, Any] = {"limit": limit}
+    if search_type:
+        params["search_type"] = search_type
+    try:
+        response = requests.get(endpoint, params=params, timeout=timeout)
+        if response.status_code == 200:
+            res_json = response.json()
+            return {
+                "success": True,
+                "data": res_json.get("data", []),
+                "total": res_json.get("total", 0),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": [],
+            "error": f"Lỗi tải lịch sử (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": [],
+            "error": _handle_request_error(e, timeout),
+        }
+
+
+def fetch_search_history_detail(history_id: str, timeout: int = 8) -> Dict[str, Any]:
+    """
+    Lay chi tiet mot ban ghi lich su tu MongoDB (Module 4):
+    GET /api/search-history/{history_id}
+    """
+    endpoint = f"{BACKEND_BASE_URL}/api/search-history/{quote(str(history_id), safe='')}"
+    try:
+        response = requests.get(endpoint, timeout=timeout)
+        if response.status_code == 200:
+            res_json = response.json()
+            return {
+                "success": True,
+                "data": res_json.get("data"),
+                "error": None,
+            }
+        return {
+            "success": False,
+            "data": None,
+            "error": f"Lỗi tải chi tiết lịch sử (HTTP {response.status_code}): {response.text}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "data": None,
             "error": _handle_request_error(e, timeout),
         }
 
