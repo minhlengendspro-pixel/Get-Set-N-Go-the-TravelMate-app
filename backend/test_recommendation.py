@@ -169,5 +169,35 @@ class TestPlaceRecommendation(unittest.TestCase):
              for place in result
     ))
 
+    def test_preserves_latitude_and_longitude(self):
+        places_with_coords = [
+            {
+                "id": "C1",
+                "name": "Bãi Dài",
+                "destination": "Khánh Hòa",
+                "tags": ["biển", "chụp ảnh"],
+                "rating": 4.8,
+                "latitude": 12.067,
+                "longitude": 109.193,
+            },
+            {
+                "id": "C2",
+                "name": "Tháp Bà Ponagar",
+                "destination": "Khánh Hòa",
+                "tags": ["biển", "văn hóa"],
+                "rating": 4.5,
+            },
+        ]
+        results = recommend_places(
+            destination="Khánh Hòa",
+            interests=["biển"],
+            places=places_with_coords,
+        )
+        by_id = {item["id"]: item for item in results}
+        self.assertEqual(by_id["C1"]["latitude"], 12.067)
+        self.assertEqual(by_id["C1"]["longitude"], 109.193)
+        self.assertIsNone(by_id["C2"]["latitude"])
+        self.assertIsNone(by_id["C2"]["longitude"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

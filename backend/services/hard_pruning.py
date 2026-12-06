@@ -382,7 +382,8 @@ def evaluate_restaurant(
 
 def prune_restaurants(
     request: Union[Any, Dict[str, Any]],
-    collection: Any = None
+    collection: Any = None,
+    raise_on_db_error: bool = False
 ) -> Dict[str, Any]:
     """
     Dieu phoi toan bo quy trinh Cat tia an toan y te va ngan sach:
@@ -426,6 +427,8 @@ def prune_restaurants(
             query = {"destination": {"$regex": f"^{re.escape(destination)}$", "$options": "i"}}
             candidates = list(target_collection.find(query, {"_id": 0}))
         except Exception:
+            if raise_on_db_error:
+                raise
             candidates = []
 
     # 3. Chuan hoa danh muc di ung cua doan

@@ -1,7 +1,10 @@
+import os
 import unittest
 from bson import ObjectId
 from pymongo import MongoClient
-from backend.database import uri
+from backend.database import MONGO_URI
+
+uri = os.getenv("TRAVELMATE_MONGO_URI") or MONGO_URI
 from backend.models.user_preferences import UserPreferences
 from backend.services.user_preferences_service import (
     save_preferences,

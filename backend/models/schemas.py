@@ -241,6 +241,7 @@ class SafetyPruneRequest(BaseModel):
 
     max_budget_per_person: Optional[int] = Field(
         default=None,
+        ge=0,
         description="Ngân sách ăn uống tối đa một người mỗi bữa (VNĐ)",
         json_schema_extra={"example": 120000}
     )

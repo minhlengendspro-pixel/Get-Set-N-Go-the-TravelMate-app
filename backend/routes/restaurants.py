@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 from typing import Any, Dict
+from pymongo.errors import PyMongoError
 from backend.models.schemas import SafetyPruneRequest, SafetyPruneResponse
 from backend.services.hard_pruning import prune_restaurants
 
@@ -16,15 +17,20 @@ router = APIRouter(prefix="/api/restaurants", tags=["Restaurants"])
         "tai tinh/thanh, danh gia nguy co di ung cap nhom va loc tran ngan sach."
     )
 )
-async def filter_safe_restaurants(request: SafetyPruneRequest):
+def filter_safe_restaurants(request: SafetyPruneRequest):
     """
     Endpoint dieu phoi cat tia an toan y te va ngan sach:
     - Input: SafetyPruneRequest (destination, group_allergens, max_budget_per_person)
     - Output: SafetyPruneResponse (danh sach quan an an toan kem thong ke)
     """
     try:
-        result = prune_restaurants(request)
+        result = prune_restaurants(request, raise_on_db_error=True)
         return result
+    except PyMongoError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Khong the ket noi co so du lieu nha hang. Vui long thu lai sau."
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

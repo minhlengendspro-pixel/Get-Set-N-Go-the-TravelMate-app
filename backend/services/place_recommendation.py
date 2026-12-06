@@ -122,6 +122,8 @@ def recommend_places(
             "tags": tags,
             "rating": place.get("rating", 0),
             "image_url": place.get("image_url"),
+            "latitude": place.get("latitude"),
+            "longitude": place.get("longitude"),
             "score": round(float(score), 4),
             "matched_tags": sorted(set(user_tags) & set(tags))
         })
