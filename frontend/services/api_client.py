@@ -326,13 +326,21 @@ def save_user_preferences(
         }
 
 
-def fetch_random_challenge(destination: str, timeout: int = 15) -> Dict[str, Any]:
+def fetch_random_challenge(
+    destination: Optional[str] = None,
+    exclude_destination: Optional[str] = None,
+    timeout: int = 15,
+) -> Dict[str, Any]:
     """
     Goi tinh nang Random Challenge (Module 4):
-    POST /api/random-challenge/
+    POST /api/random-challenge/ (khong truyen destination de Backend tu chon tinh ngau nhien toan quoc).
     """
     endpoint = f"{BACKEND_BASE_URL}/api/random-challenge/"
-    payload = {"destination": destination.strip()}
+    payload: Dict[str, Any] = {}
+    if destination and str(destination).strip():
+        payload["destination"] = str(destination).strip()
+    if exclude_destination and str(exclude_destination).strip():
+        payload["exclude_destination"] = str(exclude_destination).strip()
     try:
         response = requests.post(endpoint, json=payload, timeout=timeout)
         if response.status_code == 200:
