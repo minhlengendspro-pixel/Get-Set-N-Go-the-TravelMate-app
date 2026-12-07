@@ -70,6 +70,24 @@ POI_EXACT_IMAGE_MAP = {
     "P021": "ho_xuan_huong.jpg",      # Ho Xuan Huong
     "P022": "thien_vien_truc_lam.jpg", # Thien Vien Truc Lam
     "P023": "cho_dem_da_lat.jpg",     # Cho Dem Da Lat
+
+    # Cac diem den bo sung anh goc cuc bo (khac phuc URL hong / mo)
+    "P009": "u_minh_thuong.jpg",              # Vuon quoc gia U Minh Thuong (Kien Giang)
+    "P012": "cau_treo_kon_klor.jpg",          # Cau Treo Kon Klor (Kon Tum)
+    "P020": "cho_phien_sin_ho.jpg",           # Cho phien Sin Ho (Lai Chau)
+    "P026": "dong_tam_thanh.jpg",             # Dong Tam Thanh (Lang Son)
+    "P034": "thac_tinh_yeu.jpg",              # Thac Tinh Yeu (Lao Cai)
+    "P036": "lang_noi_tan_lap.jpg",           # Lang noi Tan Lap (Long An)
+    "P042": "den_tran_nam_dinh.jpg",          # Den Tran (Nam Dinh)
+    "P046": "lang_sen_nghe_an.jpg",           # Lang Sen (Nghe An)
+    "P049": "doi_che_thanh_chuong.jpg",       # Doi che Thanh Chuong (Nghe An)
+    "P065": "suoi_nuoc_nong_thanh_thuy.jpg",  # Suoi nuoc nong Thanh Thuy (Phu Tho)
+    "P069": "suoi_nuoc_nong_triem_duc.jpg",   # Suoi nuoc nong Triem Duc (Phu Yen)
+    "P081": "nui_thien_an.jpg",               # Nui Thien An (Quang Ngai)
+    "P083": "dong_muoi_sa_huynh.jpg",         # Dong muoi Sa Huynh (Quang Ngai)
+    "P084": "thac_trang_quang_ngai.jpg",      # Thac Trang (Quang Ngai)
+    "P085": "deo_vi_o_lac.jpg",               # Deo Vi O Lac (Quang Ngai)
+    "P090": "dong_thien_cung.jpg",            # Dong Thien Cung (Quang Ninh)
 }
 
 # ==============================================================================
@@ -136,7 +154,29 @@ KEYWORD_IMAGE_MAP = {
     "hồ xuân hương": "ho_xuan_huong.jpg",
     "xuân hương": "ho_xuan_huong.jpg",
     "trúc lâm": "thien_vien_truc_lam.jpg",
-    "chợ đêm đà lạt": "cho_dem_da_lat.jpg"
+    "chợ đêm đà lạt": "cho_dem_da_lat.jpg",
+
+    # Cac diem den bo sung (chi dung ten cu the de tranh trung ten o tinh khac)
+    "u minh thượng": "u_minh_thuong.jpg",
+    "cầu treo kon klor": "cau_treo_kon_klor.jpg",
+    "kon klor": "cau_treo_kon_klor.jpg",
+    "chợ phiên sìn hồ": "cho_phien_sin_ho.jpg",
+    "sìn hồ": "cho_phien_sin_ho.jpg",
+    "động tam thanh": "dong_tam_thanh.jpg",
+    "thác tình yêu": "thac_tinh_yeu.jpg",
+    "làng nổi tân lập": "lang_noi_tan_lap.jpg",
+    "đền trần nam định": "den_tran_nam_dinh.jpg",
+    "làng sen": "lang_sen_nghe_an.jpg",
+    "đồi chè thanh chương": "doi_che_thanh_chuong.jpg",
+    "suối nước nóng thanh thủy": "suoi_nuoc_nong_thanh_thuy.jpg",
+    "suối nước nóng triêm đức": "suoi_nuoc_nong_triem_duc.jpg",
+    "núi thiên ấn": "nui_thien_an.jpg",
+    "đồng muối sa huỳnh": "dong_muoi_sa_huynh.jpg",
+    "sa huỳnh": "dong_muoi_sa_huynh.jpg",
+    "thác trắng": "thac_trang_quang_ngai.jpg",
+    "đèo vi o lắc": "deo_vi_o_lac.jpg",
+    "vi o lắc": "deo_vi_o_lac.jpg",
+    "động thiên cung": "dong_thien_cung.jpg",
 }
 
 # 3. Anh mac dinh dai dien cho tung Tinh / Thanh (Fallback cap 3)
@@ -152,7 +192,7 @@ PROVINCE_FALLBACK_IMAGES = {
 }
 
 
-@lru_cache(maxsize=96)
+@lru_cache(maxsize=256)
 def get_html_image_src(image_path_or_url: str) -> str:
     """
     Chuyen doi duong dan anh cuc bo thanh base64 data URI de the HTML <img src='...'>
@@ -306,7 +346,11 @@ def get_place_image(
         return exact_local, get_html_image_src(exact_local)
 
     clean_remote = str(remote_url or "").strip()
-    if clean_remote.startswith("http") and "encrypted-tbn" not in clean_remote:
+    is_dead_remote = any(
+        bad in clean_remote.lower()
+        for bad in ("encrypted-tbn", "surl.li", "mm.bing.net")
+    )
+    if clean_remote.startswith("http") and not is_dead_remote:
         return clean_remote, clean_remote
 
     province_local = get_authentic_image_path(
