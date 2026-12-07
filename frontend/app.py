@@ -2720,8 +2720,8 @@ if tab_home.open is not False:
 
                     if tech_mode:
                         st.caption(
-                            "Trạng thái Module 4: Tự bốc thăm tỉnh toàn quốc qua POST /api/random-challenge/ "
-                            "và lọc an toàn ẩm thực qua Module 2."
+                            "Trạng thái Module 4: Bốc thăm ngẫu nhiên tỉnh toàn quốc, tối ưu tổ hợp trải nghiệm bằng "
+                            "Simulated Annealing (POST /api/random-challenge/) và lọc an toàn ẩm thực (Module 2)."
                         )
 
                     rc_act1, rc_act2, rc_act3 = st.columns([4, 3, 3], vertical_alignment="center")

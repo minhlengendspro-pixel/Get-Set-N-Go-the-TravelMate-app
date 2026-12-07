@@ -270,34 +270,16 @@ def simulated_annealing(
     }
 
 
-# 7. Chay Random Challenge
-def run_random_challenge(places):
-    # Lay danh sach tag hop le tu MongoDB
-    available_tags = get_available_tags(places)
-
-    if len(available_tags) < 2:
-        raise ValueError(
-            "Can it nhat 2 tags hop le de chay Random Challenge"
-        )
-
-    # Moi lan goi API se chon ngau nhien 2-4 tags
-    selected_tags = generate_random_tags(available_tags)
-
-    # Danh gia fitness, khong thay doi bo tag
-    fitness, matched_places = evaluate_tags(
-        selected_tags,
-        places
+# 7. Chay Random Challenge bang Simulated Annealing
+def run_random_challenge(
+    places,
+    max_iterations=100,
+    initial_temperature=1.0,
+    cooling_rate=0.95,
+):
+    return simulated_annealing(
+        places=places,
+        max_iterations=max_iterations,
+        initial_temperature=initial_temperature,
+        cooling_rate=cooling_rate,
     )
-
-    # Sap xep dia diem theo so tag khop
-    matched_places = sorted(
-        matched_places,
-        key=lambda place: place["match_count"],
-        reverse=True
-    )
-
-    return {
-        "tags": selected_tags,
-        "fitness": fitness,
-        "places": matched_places[:5]
-    }
