@@ -88,6 +88,69 @@ POI_EXACT_IMAGE_MAP = {
     "P084": "thac_trang_quang_ngai.jpg",      # Thac Trang (Quang Ngai)
     "P085": "deo_vi_o_lac.jpg",               # Deo Vi O Lac (Quang Ngai)
     "P090": "dong_thien_cung.jpg",            # Dong Thien Cung (Quang Ninh)
+
+    # Quang Tri (P091 - P095)
+    "P091": "nghia_trang_truong_son.jpg",     # Nghia trang Liet si Quoc gia Truong Son
+    "P092": "dia_dao_vinh_moc.jpg",           # Dia dao Vinh Moc
+    "P093": "bai_bien_cua_tung.jpg",          # Bai bien Cua Tung
+    "P094": "doi_hoa_mien_vien_thao.jpg",     # Doi hoa Mien Vien Thao
+    "P095": "dinh_cu_vo.jpg",                 # Dinh Cu Vo
+
+    # Soc Trang (P096 - P100)
+    "P096": "cho_noi_nga_nam.jpg",            # Cho noi Nga Nam
+    "P097": "chua_doi_soc_trang.jpg",         # Chua Doi
+    "P098": "vuon_co_tan_long.jpg",           # Vuon co Tan Long
+    "P099": "bien_ho_be.jpg",                 # Bien Ho Be
+    "P100": "chua_som_rong.jpg",              # Chua Som Rong
+
+    # Son La (P101 - P105)
+    "P101": "moc_chau.jpg",                   # Moc Chau
+    "P102": "ngu_dong_ban_on.jpg",            # Ngu dong ban Ong (Ban On)
+    "P103": "rung_thong_ban_ang.jpg",         # Rung thong ban Ang
+    "P104": "thac_dai_yem.jpg",               # Thac Dai Yem
+    "P105": "dinh_ta_xua.jpg",                # Dinh Ta Xua
+
+    # Tay Ninh (P106 - P110)
+    "P106": "nui_ba_den.jpg",                 # Nui Ba Den
+    "P107": "toa_thanh_tay_ninh.jpg",         # Toa thanh Tay Ninh
+    "P108": "ho_dau_tieng.jpg",               # Ho Dau Tieng
+    "P109": "thap_chop_mat.jpg",              # Thap Chop Mat
+    "P110": "vuon_quoc_gia_lo_go_xa_mat.jpg", # Vuon quoc gia Lo Go - Xa Mat
+
+    # Thai Binh (P111 - P115)
+    "P111": "chua_keo_thai_binh.jpg",         # Chua Keo
+    "P112": "bai_bien_dong_chau.jpg",         # Bai bien Dong Chau
+    "P113": "bai_bien_con_den.jpg",           # Bai bien Con Den
+    "P114": "nha_tho_bac_trach.jpg",          # Nha tho Bac Trach
+    "P115": "lang_det_chieu_hoi.jpg",         # Lang det chieu Hoi
+
+    # Thai Nguyen (P116 - P120)
+    "P116": "ho_nui_coc.jpg",                 # Ho Nui Coc
+    "P117": "doi_che_tan_cuong.jpg",          # Doi che Tan Cuong
+    "P118": "ho_mai_mieu.jpg",                # Ho Mai Mieu (Ho Vai Mieu)
+    "P119": "dong_linh_son.jpg",              # Dong Linh Son
+    "P120": "thac_dat_dang.jpg",              # Thac Dat Dang
+
+    # Thanh Hoa (P121 - P125)
+    "P121": "suoi_hieu.jpg",                  # Suoi Hieu (Thac Hieu)
+    "P122": "ruong_bac_thang_pu_luong.jpg",   # Ruong bac thang Pu Luong
+    "P123": "suoi_ca_than_cam_thuy.jpg",      # Suoi ca Than Cam Thuy
+    "P124": "vuon_quoc_gia_ben_en.jpg",       # Vuon quoc gia Ben En
+    "P125": "dong_tu_thuc.jpg",               # Dong Tu Thuc
+
+    # Thua Thien Hue (P126 - P130)
+    "P126": "dai_noi_hue.jpg",                # Dai Noi Hue
+    "P127": "chua_thien_mu.jpg",              # Chua Thien Mu
+    "P128": "lang_khai_dinh.jpg",             # Lang Khai Dinh
+    "P129": "lang_minh_mang.jpg",             # Lang Minh Mang
+    "P130": "cau_trang_tien.jpg",             # Cau Trang Tien
+
+    # Tien Giang (P131 - P135)
+    "P131": "bien_tan_thanh.jpg",             # Bien Tan Thanh
+    "P132": "cau_my_thuan.jpg",               # Cau My Thuan
+    "P133": "nha_tho_cai_be.jpg",             # Nha Tho Cai Be
+    "P134": "chua_linh_thuu.jpg",             # Chua Linh Thuu
+    "P135": "nha_tho_chanh_toa_my_tho.jpg",   # Nha tho Thanh Toa (Chanh Toa My Tho)
 }
 
 # ==============================================================================
@@ -177,6 +240,93 @@ KEYWORD_IMAGE_MAP = {
     "đèo vi o lắc": "deo_vi_o_lac.jpg",
     "vi o lắc": "deo_vi_o_lac.jpg",
     "động thiên cung": "dong_thien_cung.jpg",
+
+    # Quang Tri (P091 - P095)
+    "nghĩa trang liệt sĩ quốc gia trường sơn": "nghia_trang_truong_son.jpg",
+    "nghĩa trang trường sơn": "nghia_trang_truong_son.jpg",
+    "địa đạo vịnh mốc": "dia_dao_vinh_moc.jpg",
+    "vịnh mốc": "dia_dao_vinh_moc.jpg",
+    "bãi biển cửa tùng": "bai_bien_cua_tung.jpg",
+    "cửa tùng": "bai_bien_cua_tung.jpg",
+    "đồi hoa miền viên thảo": "doi_hoa_mien_vien_thao.jpg",
+    "miền viên thảo": "doi_hoa_mien_vien_thao.jpg",
+    "đỉnh cu vơ": "dinh_cu_vo.jpg",
+    "cu vơ": "dinh_cu_vo.jpg",
+
+    # Soc Trang (P096 - P100; khong them 'vuon co tan long' vi trung P304 Hau Giang)
+    "chợ nổi ngã năm": "cho_noi_nga_nam.jpg",
+    "ngã năm": "cho_noi_nga_nam.jpg",
+    "chùa dơi": "chua_doi_soc_trang.jpg",
+    "biển hồ bể": "bien_ho_be.jpg",
+    "chùa som rong": "chua_som_rong.jpg",
+    "som rong": "chua_som_rong.jpg",
+
+    # Son La (P101 - P105)
+    "ngũ động bản ông": "ngu_dong_ban_on.jpg",
+    "ngũ động bản ôn": "ngu_dong_ban_on.jpg",
+    "rừng thông bản áng": "rung_thong_ban_ang.jpg",
+    "bản áng": "rung_thong_ban_ang.jpg",
+    "thác dải yếm": "thac_dai_yem.jpg",
+    "dải yếm": "thac_dai_yem.jpg",
+    "đỉnh tà xua": "dinh_ta_xua.jpg",
+    "tà xùa": "dinh_ta_xua.jpg",
+    "tà xua": "dinh_ta_xua.jpg",
+    "mộc châu": "moc_chau.jpg",
+
+    # Tay Ninh (P106 - P110; khong them 'ho dau tieng' vi trung P183 Binh Duong)
+    "núi bà đen": "nui_ba_den.jpg",
+    "tòa thánh tây ninh": "toa_thanh_tay_ninh.jpg",
+    "tháp chóp mạt": "thap_chop_mat.jpg",
+    "chóp mạt": "thap_chop_mat.jpg",
+    "lò gò - xa mát": "vuon_quoc_gia_lo_go_xa_mat.jpg",
+    "lò gò": "vuon_quoc_gia_lo_go_xa_mat.jpg",
+
+    # Thai Binh (P111 - P115)
+    "chùa keo": "chua_keo_thai_binh.jpg",
+    "bãi biển đồng châu": "bai_bien_dong_chau.jpg",
+    "đồng châu": "bai_bien_dong_chau.jpg",
+    "bãi biển cồn đen": "bai_bien_con_den.jpg",
+    "cồn đen": "bai_bien_con_den.jpg",
+    "nhà thờ bác trạch": "nha_tho_bac_trach.jpg",
+    "bác trạch": "nha_tho_bac_trach.jpg",
+    "làng dệt chiếu hới": "lang_det_chieu_hoi.jpg",
+    "chiếu hới": "lang_det_chieu_hoi.jpg",
+
+    # Thai Nguyen (P116 - P120)
+    "hồ núi cốc": "ho_nui_coc.jpg",
+    "đồi chè tân cương": "doi_che_tan_cuong.jpg",
+    "tân cương": "doi_che_tan_cuong.jpg",
+    "hồ mai miếu": "ho_mai_mieu.jpg",
+    "hồ vai miếu": "ho_mai_mieu.jpg",
+    "động linh sơn": "dong_linh_son.jpg",
+    "thác đát đắng": "thac_dat_dang.jpg",
+    "đát đắng": "thac_dat_dang.jpg",
+
+    # Thanh Hoa (P121 - P125)
+    "suối hiêu": "suoi_hieu.jpg",
+    "thác hiêu": "suoi_hieu.jpg",
+    "ruộng bậc thang pù luông": "ruong_bac_thang_pu_luong.jpg",
+    "pù luông": "ruong_bac_thang_pu_luong.jpg",
+    "suối cá thần cẩm thủy": "suoi_ca_than_cam_thuy.jpg",
+    "cá thần cẩm thủy": "suoi_ca_than_cam_thuy.jpg",
+    "bến en": "vuon_quoc_gia_ben_en.jpg",
+    "động từ thức": "dong_tu_thuc.jpg",
+
+    # Thua Thien Hue (P126 - P130)
+    "đại nội huế": "dai_noi_hue.jpg",
+    "chùa thiên mụ": "chua_thien_mu.jpg",
+    "thiên mụ": "chua_thien_mu.jpg",
+    "lăng khải định": "lang_khai_dinh.jpg",
+    "lăng minh mạng": "lang_minh_mang.jpg",
+    "cầu tràng tiền": "cau_trang_tien.jpg",
+    "cầu trường tiền": "cau_trang_tien.jpg",
+
+    # Tien Giang (P131 - P135; khong them 'cau my thuan' vi trung P228 Vinh Long)
+    "biển tân thành": "bien_tan_thanh.jpg",
+    "nhà thờ cái bè": "nha_tho_cai_be.jpg",
+    "chùa linh thứu": "chua_linh_thuu.jpg",
+    "nhà thờ thánh tòa": "nha_tho_chanh_toa_my_tho.jpg",
+    "nhà thờ chánh tòa mỹ tho": "nha_tho_chanh_toa_my_tho.jpg",
 }
 
 # 3. Anh mac dinh dai dien cho tung Tinh / Thanh (Fallback cap 3)
@@ -192,7 +342,7 @@ PROVINCE_FALLBACK_IMAGES = {
 }
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def get_html_image_src(image_path_or_url: str) -> str:
     """
     Chuyen doi duong dan anh cuc bo thanh base64 data URI de the HTML <img src='...'>
