@@ -55,6 +55,7 @@ def _ensure_latest_services() -> None:
             "get_showcase_landmarks",
             "get_offline_destinations",
             "get_place_image",
+            "get_card_thumbnail_src",
             "get_destinations_by_region",
             "rank_candidate_destinations",
             "load_all_places",
@@ -104,6 +105,7 @@ from services.input_service import (
     format_mode_weights_summary,
     parse_user_preferences,
 )
+from services.catalog_grid_component import get_catalog_grid_component
 from services.places_service import (
     filter_catalog_places,
     get_destinations_by_region,
@@ -152,6 +154,16 @@ st.markdown(
     ".tm-warn-box { background-color: #FFFBEB; border: 1px solid #FCD34D; border-radius: 8px; padding: 10px 14px; font-size: 0.86rem; color: #78350F; line-height: 1.5; margin: 8px 0; }"
     ".tm-empty-box { background-color: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: 16px 20px; font-size: 0.9rem; color: #7F1D1D; line-height: 1.6; margin: 10px 0; }"
     ".tm-meta-box { background-color: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px 14px; font-size: 0.87rem; color: #1E293B; line-height: 1.65; }"
+    ".tm-badge-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px 0; }"
+    ".tm-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; line-height: 1.4; }"
+    ".tm-pill-blue { background: #E0F2FE; color: #0369A1; }"
+    ".tm-pill-orange { background: #FFEDD5; color: #C2410C; }"
+    ".tm-pill-green { background: #DCFCE7; color: #15803D; }"
+    ".tm-pill-primary { background: #CCFBF1; color: #0F766E; }"
+    ".tm-pill-gray { background: #F1F5F9; color: #475569; }"
+    ".tm-score-track { width: 100%; height: 6px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin: 4px 0 8px 0; }"
+    ".tm-score-fill { height: 100%; background: #0F766E; border-radius: 999px; }"
+    ".tm-inline-ctx { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; color: #475569; line-height: 1.48; margin: 6px 0 10px 0; }"
     "</style>",
     unsafe_allow_html=True,
 )
@@ -435,6 +447,7 @@ def init_session_state(destinations: List[str]) -> None:
         "flt_vibe_tags": [],
         "place_sort_mode": "Độ phù hợp AI",
         "place_only_selected": False,
+        "cat_page_size": 12,
         "cat_page_num": 1,
         "cat_view_mode": "Thẻ trực quan (Kèm ảnh)",
         "cat_inline_content": False,
@@ -635,6 +648,30 @@ def restore_history_callback(history_item: Dict[str, Any], available_dests: List
     reset_live_filters(meal_cap_val)
     st.session_state["main_tab"] = "Trang chủ"
     st.toast(f"Đã khôi phục kế hoạch cho {dest_val}.")
+
+
+def _open_place_detail_callback(place: Dict[str, Any]) -> None:
+    st.session_state["_pending_detail_place"] = place
+
+
+def _handle_catalog_grid_action() -> None:
+    comp_state = st.session_state.get("catalog_cards_grid")
+    if not isinstance(comp_state, dict):
+        return
+    action = comp_state.get("action")
+    if not isinstance(action, dict):
+        return
+    action_type = str(action.get("type") or "")
+    place_id = str(action.get("id") or "")
+    if not place_id:
+        return
+    place = get_place_metadata(poi_id=place_id, name=place_id)
+    if not place:
+        return
+    if action_type == "detail":
+        _open_place_detail_callback(place)
+    elif action_type == "toggle":
+        toggle_place_selection(place)
 
 
 def toggle_place_selection(place: Dict[str, Any]) -> None:
@@ -979,7 +1016,7 @@ def show_place_detail_dialog(place: Dict[str, Any], tech_mode: bool = False) -> 
     )
     ref_context = place.get("reference_context") or meta.get("reference_context", "")
 
-    _, active_img = get_place_image(
+    raw_img_src, active_img = get_place_image(
         name=name,
         destination=dest,
         poi_id=p_id,
@@ -988,8 +1025,9 @@ def show_place_detail_dialog(place: Dict[str, Any], tech_mode: bool = False) -> 
 
     col_img, col_info = st.columns([46, 54], gap="large")
     with col_img:
-        if active_img:
-            st.image(active_img, caption=f"{name} ({dest})", width="stretch")
+        detail_img = raw_img_src or active_img
+        if detail_img:
+            st.image(detail_img, caption=f"{name} ({dest})", width="stretch")
         safe_id = html.escape(p_id or "N/A")
         safe_dest = html.escape(str(dest))
         safe_cat = html.escape(category)
@@ -1557,9 +1595,11 @@ def render_destination_preview_strip(active_dest: str, tech_mode: bool = False) 
 
 
 def _format_rating_label(raw_rating: Any) -> str:
-    """Chuan hoa chuoi danh gia ve dang '4.6/5.0' tranh bi lap '/5/5.0'."""
-    clean = str(raw_rating or "0").replace("/5.0", "").replace("/5", "").strip()
-    return f"{clean or '0'}/5.0"
+    """Chuan hoa chuoi danh gia ve dang '4.6/5.0' tranh bi lap '/5/5.0' hoac nan."""
+    clean = str(raw_rating or "").replace("/5.0", "").replace("/5", "").strip()
+    if clean.lower() in ("", "nan", "none"):
+        return "Đang cập nhật"
+    return f"{clean}/5.0"
 
 
 def render_place_card(
@@ -1595,6 +1635,7 @@ def render_place_card(
             destination=p_dest,
             poi_id=p_id,
             remote_url=place.get("image_url") or place.get("image", ""),
+            use_thumbnail=True,
         )
         safe_name = html.escape(p_name)
         safe_dest = html.escape(p_dest)
@@ -1603,62 +1644,88 @@ def render_place_card(
             if active_img
             else ""
         )
-        photo_html = (
-            f"<div class='place-photo-box'>"
-            f"<div class='place-photo-fallback'>{safe_name}<br/><span style='font-weight:500;font-size:0.8rem;opacity:0.88;'>{safe_dest}</span></div>"
-            f"{img_tag}</div>"
-        )
-        st.markdown(photo_html, unsafe_allow_html=True)
 
-        # Hang badge chuan Streamlit
-        with st.container(horizontal=True, wrap=True):
-            if show_dest_badge:
-                st.badge(p_dest, color="blue")
-            if p_score is not None:
-                lbl = f"Điểm AI: {p_score * 100:.1f}%" if tech_mode else f"Phù hợp {p_score * 100:.0f}%"
-                st.badge(lbl, color="primary")
-            st.badge(f"Đánh giá {p_rating_str}", color="orange")
-            if is_sel:
-                st.badge("Đã chọn", color="green")
-
-        st.markdown(f"<div class='place-card-title'>{safe_name}</div>", unsafe_allow_html=True)
+        top_pills: List[str] = []
+        if show_dest_badge:
+            top_pills.append(f"<span class='tm-pill tm-pill-blue'>{safe_dest}</span>")
         if p_score is not None:
-            st.progress(min(max(float(p_score), 0.0), 1.0))
+            score_lbl = f"Điểm AI: {p_score * 100:.1f}%" if tech_mode else f"Phù hợp {p_score * 100:.0f}%"
+            top_pills.append(f"<span class='tm-pill tm-pill-primary'>{html.escape(score_lbl)}</span>")
+        rating_pill = p_rating_str if p_rating_str == "Đang cập nhật" else f"Đánh giá {p_rating_str}"
+        top_pills.append(f"<span class='tm-pill tm-pill-orange'>{html.escape(rating_pill)}</span>")
+        if is_sel:
+            top_pills.append("<span class='tm-pill tm-pill-green'>Đã chọn</span>")
 
-        st.markdown(f"<div class='place-card-desc'>{html.escape(p_desc)}</div>", unsafe_allow_html=True)
+        score_bar_html = ""
+        if p_score is not None:
+            pct = min(max(float(p_score), 0.0), 1.0) * 100.0
+            score_bar_html = (
+                f"<div class='tm-score-track'>"
+                f"<div class='tm-score-fill' style='width:{pct:.1f}%;'></div>"
+                f"</div>"
+            )
 
-        # Tag giai thich bang st.badge thuan Streamlit
+        tag_pills: List[str] = []
         if not is_fallback:
             mode_boost_keys = set(MODE_TAG_WEIGHT.get(active_mode, {}).keys())
             matched_set = set(matched_tags)
             mode_matched = [t for t in all_tags if t in mode_boost_keys and t not in matched_set]
             other_tags = [t for t in all_tags if t not in matched_set and t not in mode_matched]
 
-            with st.container(horizontal=True, wrap=True):
-                for t in matched_tags[:2]:
-                    st.badge(f"Khớp: {TAG_DISPLAY_LABELS.get(t, t)}", color="green")
-                for t in mode_matched[:2]:
-                    st.badge(f"Theo chế độ: {TAG_DISPLAY_LABELS.get(t, t)}", color="blue")
-                if not matched_tags and not mode_matched:
-                    for t in other_tags[:2]:
-                        st.badge(TAG_DISPLAY_LABELS.get(t, t), color="gray")
-                elif other_tags:
-                    st.badge(TAG_DISPLAY_LABELS.get(other_tags[0], other_tags[0]), color="gray")
+            for t in matched_tags[:2]:
+                lbl = f"Khớp: {TAG_DISPLAY_LABELS.get(t, t)}"
+                tag_pills.append(f"<span class='tm-pill tm-pill-green'>{html.escape(lbl)}</span>")
+            for t in mode_matched[:2]:
+                lbl = f"Theo chế độ: {TAG_DISPLAY_LABELS.get(t, t)}"
+                tag_pills.append(f"<span class='tm-pill tm-pill-blue'>{html.escape(lbl)}</span>")
+            if not matched_tags and not mode_matched:
+                for t in other_tags[:2]:
+                    lbl = TAG_DISPLAY_LABELS.get(t, t)
+                    tag_pills.append(f"<span class='tm-pill tm-pill-gray'>{html.escape(lbl)}</span>")
+            elif other_tags:
+                lbl = TAG_DISPLAY_LABELS.get(other_tags[0], other_tags[0])
+                tag_pills.append(f"<span class='tm-pill tm-pill-gray'>{html.escape(lbl)}</span>")
 
-        if show_inline_content and p_ref:
-            with st.expander("Nội dung chi tiết & Bối cảnh văn hóa", expanded=True):
-                st.caption(p_ref)
+        tag_row_html = f"<div class='tm-badge-row'>{''.join(tag_pills)}</div>" if tag_pills else ""
+        inline_ctx_html = (
+            f"<div class='tm-inline-ctx'><strong>Bối cảnh văn hóa &amp; lịch sử:</strong> {html.escape(p_ref)}</div>"
+            if show_inline_content and p_ref
+            else ""
+        )
+
+        card_html = (
+            f"<div class='place-photo-box'>"
+            f"<div class='place-photo-fallback'>{safe_name}<br/><span style='font-weight:500;font-size:0.8rem;opacity:0.88;'>{safe_dest}</span></div>"
+            f"{img_tag}</div>"
+            f"<div class='tm-badge-row'>{''.join(top_pills)}</div>"
+            f"<div class='place-card-title'>{safe_name}</div>"
+            f"{score_bar_html}"
+            f"<div class='place-card-desc'>{html.escape(p_desc)}</div>"
+            f"{tag_row_html}"
+            f"{inline_ctx_html}"
+        )
+        st.markdown(card_html, unsafe_allow_html=True)
 
         btn_p1, btn_p2 = st.columns(2)
         with btn_p1:
-            if st.button("Xem chi tiết", key=f"p_det_{scope_tag}_{p_id}_{idx}", width="stretch"):
-                show_place_detail_dialog(place, tech_mode=tech_mode)
+            st.button(
+                "Xem chi tiết",
+                key=f"p_det_{scope_tag}_{p_id}_{idx}",
+                width="stretch",
+                on_click=_open_place_detail_callback,
+                args=(place,),
+            )
         with btn_p2:
             sel_lbl = "Bỏ khỏi lịch trình" if is_sel else "Chọn điểm này"
             sel_type = "secondary" if is_sel else "primary"
-            if st.button(sel_lbl, key=f"p_sel_{scope_tag}_{p_id}_{idx}", type=sel_type, width="stretch"):
-                toggle_place_selection(place)
-                st.rerun()
+            st.button(
+                sel_lbl,
+                key=f"p_sel_{scope_tag}_{p_id}_{idx}",
+                type=sel_type,
+                width="stretch",
+                on_click=toggle_place_selection,
+                args=(place,),
+            )
 
 
 def render_all_places_catalog_tab(
@@ -1803,20 +1870,61 @@ def render_all_places_catalog_tab(
 
         st.caption(f"Đang hiển thị {start_idx + 1}–{end_idx} trên tổng {len(filtered)} điểm đến.")
 
-        for row_start in range(0, len(page_items), 3):
-            cols = st.columns(3, gap="medium")
-            for offset, place_item in enumerate(page_items[row_start : row_start + 3]):
-                with cols[offset]:
-                    render_place_card(
-                        place=place_item,
-                        idx=start_idx + row_start + offset,
-                        active_dest=str(place_item.get("destination", "")),
-                        active_mode=active_mode,
-                        tech_mode=tech_mode,
-                        key_prefix="cat",
-                        show_dest_badge=True,
-                        show_inline_content=show_inline,
-                    )
+        mode_boost_keys = set(MODE_TAG_WEIGHT.get(active_mode, {}).keys())
+        selected_keys = set(st.session_state.selected_places.keys())
+        card_payloads: List[Dict[str, Any]] = []
+        for idx_offset, place_item in enumerate(page_items):
+            p_id = str(place_item.get("id") or place_item.get("name") or f"P_{start_idx + idx_offset}")
+            p_name = str(place_item.get("name", "Địa điểm tham quan"))
+            p_dest = str(place_item.get("destination", ""))
+            p_rating_str = _format_rating_label(place_item.get("rating", 0))
+            rating_pill = p_rating_str if p_rating_str == "Đang cập nhật" else f"Đánh giá {p_rating_str}"
+            p_desc = str(place_item.get("description") or "Chưa có mô tả chi tiết cho địa điểm này.")
+            p_ref = str(place_item.get("reference_context") or "").strip()
+            _, active_img = get_place_image(
+                name=p_name,
+                destination=p_dest,
+                poi_id=p_id,
+                remote_url=place_item.get("image_url") or place_item.get("image", ""),
+                use_thumbnail=True,
+            )
+            all_tags = place_item.get("tags", []) or []
+            mode_matched = [t for t in all_tags if t in mode_boost_keys]
+            other_tags = [t for t in all_tags if t not in mode_boost_keys]
+            tag_items: List[Dict[str, str]] = []
+            for t in mode_matched[:2]:
+                tag_items.append({"label": f"Theo chế độ: {TAG_DISPLAY_LABELS.get(t, t)}", "tone": "blue"})
+            if not mode_matched:
+                for t in other_tags[:2]:
+                    tag_items.append({"label": TAG_DISPLAY_LABELS.get(t, t), "tone": "gray"})
+            elif other_tags:
+                tag_items.append({"label": TAG_DISPLAY_LABELS.get(other_tags[0], other_tags[0]), "tone": "gray"})
+            card_payloads.append(
+                {
+                    "id": p_id,
+                    "name": p_name,
+                    "dest": p_dest,
+                    "rating_pill": rating_pill,
+                    "desc": p_desc,
+                    "ref": p_ref,
+                    "img_src": active_img,
+                    "is_selected": p_id in selected_keys,
+                    "tags": tag_items,
+                }
+            )
+
+        catalog_grid = get_catalog_grid_component()
+        catalog_grid(
+            key="catalog_cards_grid",
+            data={
+                "cards": card_payloads,
+                "show_inline": bool(show_inline),
+                "mode": active_mode,
+            },
+            width="stretch",
+            height="content",
+            on_action_change=_handle_catalog_grid_action,
+        )
 
         if total_pages > 1:
             p_prev, p_info, p_next = st.columns([2, 6, 2], vertical_alignment="center")
@@ -2233,6 +2341,9 @@ tab_home, tab_catalog, tab_random, tab_schedule, tab_history = st.tabs(
     on_change="rerun",
 )
 tech_mode = bool(st.session_state.get("sb_tech_mode", False))
+_pending_detail_place = st.session_state.pop("_pending_detail_place", None)
+if _pending_detail_place is not None:
+    show_place_detail_dialog(_pending_detail_place, tech_mode=tech_mode)
 
 
 # ------------------------------------------------------------------------------

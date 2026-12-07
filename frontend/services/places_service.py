@@ -4,6 +4,7 @@ Chuyen trach trich xuat va cung cap du lieu dia diem tham quan cho giao dien The
 Su dung kho anh goc chan thuc (Authentic Landmark Images) luu tru cuc bo tai frontend/assets/places/
 dam bao 100% tinh chinh xac lich su, khong phu thuoc mang ngoai va tuyet doi khong trung lap/nham lan anh.
 """
+import io
 import os
 import json
 import base64
@@ -623,6 +624,36 @@ def get_html_image_src(image_path_or_url: str) -> str:
     return image_path_or_url
 
 
+@lru_cache(maxsize=512)
+def get_card_thumbnail_src(
+    image_path_or_url: str,
+    max_width: int = 400,
+    max_height: int = 260,
+    quality: int = 72,
+) -> str:
+    """Nen anh cuc bo thanh thumbnail nhe (480x320, JPEG) dang base64 cho luoi the."""
+    if not image_path_or_url:
+        return ""
+    if (
+        image_path_or_url.startswith("http://")
+        or image_path_or_url.startswith("https://")
+        or image_path_or_url.startswith("data:image")
+    ):
+        return image_path_or_url
+    if os.path.exists(image_path_or_url):
+        try:
+            with Image.open(image_path_or_url) as im:
+                rgb_im = ImageOps.exif_transpose(im).convert("RGB")
+                rgb_im.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                rgb_im.save(buf, format="JPEG", quality=quality, optimize=True)
+                encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+                return f"data:image/jpeg;base64,{encoded}"
+        except Exception:
+            return get_html_image_src(image_path_or_url)
+    return image_path_or_url
+
+
 def get_authentic_image_path(
     poi_id: str,
     name: str,
@@ -734,6 +765,7 @@ def get_place_image(
     destination: str = "",
     poi_id: str = "",
     remote_url: str = "",
+    use_thumbnail: bool = False,
 ) -> tuple:
     """
     Lay duong dan anh thuc te va base64 URI (hoac URL) cua dia diem tham quan.
@@ -743,6 +775,8 @@ def get_place_image(
     3. Anh du phong cua tinh hoac anh URL goc
     Tra ve tuple: (img_source, render_src)
     """
+    encoder = get_card_thumbnail_src if use_thumbnail else get_html_image_src
+
     exact_local = get_authentic_image_path(
         poi_id,
         name,
@@ -751,7 +785,7 @@ def get_place_image(
         allow_global_fallback=False,
     )
     if exact_local:
-        return exact_local, get_html_image_src(exact_local)
+        return exact_local, encoder(exact_local)
 
     clean_remote = str(remote_url or "").strip()
     is_dead_remote = any(
@@ -769,7 +803,7 @@ def get_place_image(
         allow_global_fallback=False,
     )
     if province_local:
-        return province_local, get_html_image_src(province_local)
+        return province_local, encoder(province_local)
 
     if clean_remote.startswith("http"):
         return clean_remote, clean_remote
@@ -782,7 +816,7 @@ def get_place_image(
         allow_global_fallback=True,
     )
     if fallback_path:
-        return fallback_path, get_html_image_src(fallback_path)
+        return fallback_path, encoder(fallback_path)
     return "", ""
 
 
