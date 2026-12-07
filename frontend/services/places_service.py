@@ -151,6 +151,13 @@ POI_EXACT_IMAGE_MAP = {
     "P133": "nha_tho_cai_be.jpg",             # Nha Tho Cai Be
     "P134": "chua_linh_thuu.jpg",             # Chua Linh Thuu
     "P135": "nha_tho_chanh_toa_my_tho.jpg",   # Nha tho Thanh Toa (Chanh Toa My Tho)
+
+    # An Giang (P141 - P145)
+    "P141": "rung_tram_tra_su.jpg",           # Rung Tram Tra Su
+    "P142": "ho_soai_so.jpg",                 # Ho Soai So
+    "P143": "chua_lau_an_giang.jpg",          # Chua Lau
+    "P144": "mieu_ba_chua_xu.jpg",            # Mieu Ba Chua Xu
+    "P145": "thien_vien_truc_lam_an_giang.jpg", # Thien Vien Truc Lam An Giang
 }
 
 # ==============================================================================
@@ -327,6 +334,15 @@ KEYWORD_IMAGE_MAP = {
     "chùa linh thứu": "chua_linh_thuu.jpg",
     "nhà thờ thánh tòa": "nha_tho_chanh_toa_my_tho.jpg",
     "nhà thờ chánh tòa mỹ tho": "nha_tho_chanh_toa_my_tho.jpg",
+
+    # An Giang (P141 - P145; khong them 'thien vien truc lam' vi trung P022 Lam Dong)
+    "rừng tràm trà sư": "rung_tram_tra_su.jpg",
+    "trà sư": "rung_tram_tra_su.jpg",
+    "hồ soài so": "ho_soai_so.jpg",
+    "soài so": "ho_soai_so.jpg",
+    "chùa lầu": "chua_lau_an_giang.jpg",
+    "miếu bà chúa xứ": "mieu_ba_chua_xu.jpg",
+    "bà chúa xứ": "mieu_ba_chua_xu.jpg",
 }
 
 # 3. Anh mac dinh dai dien cho tung Tinh / Thanh (Fallback cap 3)
@@ -498,7 +514,7 @@ def get_place_image(
     clean_remote = str(remote_url or "").strip()
     is_dead_remote = any(
         bad in clean_remote.lower()
-        for bad in ("encrypted-tbn", "surl.li", "mm.bing.net")
+        for bad in ("encrypted-tbn", "surl.li", "mm.bing.net", "s.net.vn")
     )
     if clean_remote.startswith("http") and not is_dead_remote:
         return clean_remote, clean_remote
