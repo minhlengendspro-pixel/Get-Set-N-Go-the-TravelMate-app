@@ -31,6 +31,10 @@ CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
+_LOGO_SVG_PATH = CURRENT_DIR / "assets" / "travelmate_logo.svg"
+if _LOGO_SVG_PATH.exists():
+    st.logo(str(_LOGO_SVG_PATH), icon_image=str(_LOGO_SVG_PATH), size="large")
+
 import services.api_client as _api_mod
 import services.input_service as _input_mod
 import services.places_service as _places_mod
@@ -124,7 +128,11 @@ from services.places_service import (
 # ==============================================================================
 st.markdown(
     "<style>"
-    "@media (min-width: 992px) { section[data-testid='stSidebar'] { min-width: 345px; max-width: 385px; } }"
+    "section[data-testid='stSidebar'] { transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1), min-width 260ms cubic-bezier(0.22, 1, 0.36, 1), max-width 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease !important; }"
+    "@media (min-width: 992px) { section[data-testid='stSidebar'][aria-expanded='true'] { min-width: 340px; max-width: 380px; } section[data-testid='stSidebar'][aria-expanded='false'] { min-width: 0 !important; max-width: 0 !important; width: 0 !important; overflow: hidden !important; border-right: none !important; transform: translateX(-100%) !important; } }"
+    "section[data-testid='stSidebar'][aria-expanded='false'] { opacity: 0 !important; pointer-events: none !important; }"
+    "img[data-testid='stLogo'] { height: 2rem !important; width: auto !important; max-width: 210px !important; object-fit: contain !important; }"
+    "[data-testid='stSidebarHeader'] { padding-bottom: 0.5rem !important; }"
     ".tabular-num, [data-testid='stMetricValue'] { font-variant-numeric: tabular-nums; }"
     "[data-testid='stMetricValue'] { font-size: 1.35rem !important; white-space: normal !important; line-height: 1.25 !important; overflow-wrap: break-word !important; }"
     ".stTabs [data-baseweb='tab-list'] { gap: 10px; border-bottom: 1px solid #CBD5E1; margin-bottom: 18px; }"
@@ -2811,7 +2819,8 @@ if auto_run:
 
 
 with st.sidebar:
-    st.markdown("### TravelMate AI")
+    if not _LOGO_SVG_PATH.exists():
+        st.markdown("### TravelMate AI")
     tech_mode = bool(st.session_state.get("sb_tech_mode", False))
     if backend_online:
         st.badge("Backend API: Sẵn sàng (8000)" if tech_mode else "Hệ thống sẵn sàng", color="green")

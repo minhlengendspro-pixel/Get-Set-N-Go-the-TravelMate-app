@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 212 36" width="212" height="36" fill="none" role="img" aria-label="TravelMate AI">
+  <defs>
+    <linearGradient id="tmBrandGrad" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#0F2B48"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="32" height="32" rx="9" fill="url(#tmBrandGrad)"/>
+  <path d="M18 8.5C13.86 8.5 10.5 11.79 10.5 15.85C10.5 21.1 18 27.5 18 27.5C18 27.5 25.5 21.1 25.5 15.85C25.5 11.79 22.14 8.5 18 8.5Z" fill="#FFFFFF"/>
+  <circle cx="18" cy="15.7" r="2.8" fill="#0F766E"/>
+  <text x="44" y="24" font-family="'Be Vietnam Pro', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="18.5" font-weight="800" letter-spacing="-0.02em" fill="#0F172A">TravelMate <tspan fill="#0F766E">AI</tspan></text>
+</svg>
