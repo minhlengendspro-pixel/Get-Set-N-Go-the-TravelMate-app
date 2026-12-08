@@ -6,18 +6,26 @@ Chuyen trach ket noi va gui yeu cau tu Streamlit sang FastAPI Backend cho ca 4 m
 - Thanh vien 3: GET /api/places/destinations, GET /api/places/, POST /api/places/recommend
 - Thanh vien 4: POST /api/random-challenge/, POST /api/scheduler/, GET/POST /api/search-history/
 """
+import os
 import requests
 from typing import Dict, Any, Optional, List
 from urllib.parse import quote, quote_plus
 
-BACKEND_BASE_URL = "http://127.0.0.1:8000"
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except Exception:
+    pass
+
+BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
 def _handle_request_error(err: Exception, timeout: int) -> str:
     """Chuan hoa thong bao loi mang tieng Viet ro rang cho giao dien."""
     if isinstance(err, requests.exceptions.ConnectionError):
         return (
-            "Không thể kết nối tới Backend (Cổng 8000). "
+            f"Không thể kết nối tới Backend ({BACKEND_BASE_URL}). "
             "Vui lòng kiểm tra xem Uvicorn đã được khởi động hay chưa."
         )
     if isinstance(err, requests.exceptions.Timeout):

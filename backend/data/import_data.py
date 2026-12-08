@@ -1,11 +1,17 @@
+import os
+from pathlib import Path
+
 import pandas as pd
+from dotenv import load_dotenv
 from pymongo import MongoClient
 
-# 1. Cấu hình kết nối MongoDB Atlas
-# Thay thế <username>, <password>, và <cluster-url> bằng chuỗi kết nối thực tế trên Atlas của bạn
-MONGO_URI = "mongodb+srv://minhduc:minhduc123@cluster0.e9bvp5a.mongodb.net/"
+# Nạp biến môi trường từ backend/.env hoặc .env ở thư mục gốc
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+load_dotenv()
 
-DATABASE_NAME = "get_set_n_go_db"
+# 1. Cấu hình kết nối MongoDB Atlas qua biến môi trường
+MONGO_URI = os.getenv("MONGO_URI")
+DATABASE_NAME = os.getenv("DATABASE_NAME", "get_set_n_go_db")
 COLLECTION_NAME = "Places"
 
 EXCEL_FILE_PATH = "backend/data/DataSet.xlsx"
@@ -26,6 +32,9 @@ def import_excel_to_mongodb():
         records = df.to_dict(orient='records')
         
         # 3. Kết nối tới MongoDB Atlas
+        if not MONGO_URI:
+            raise ValueError("Không tìm thấy MONGO_URI trong biến môi trường hoặc backend/.env")
+
         print("Đang kết nối tới MongoDB Atlas...")
         client = MongoClient(MONGO_URI)
         db = client[DATABASE_NAME]

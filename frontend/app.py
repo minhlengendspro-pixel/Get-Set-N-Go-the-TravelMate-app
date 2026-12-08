@@ -73,7 +73,8 @@ def _ensure_latest_services() -> None:
             setattr(mod, "__tm_mtime__", cur_mtime)
 
 
-_ensure_latest_services()
+if os.getenv("APP_ENV", "dev").strip().lower() != "production":
+    _ensure_latest_services()
 
 from services.api_client import (
     build_google_maps_url,

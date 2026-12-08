@@ -1,6 +1,9 @@
 import json
 import os
 import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
 from pymongo import MongoClient
 
 # Đảm bảo in tiếng Việt mượt mà trên Windows console
@@ -10,9 +13,12 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# 1. Cấu hình kết nối MongoDB Atlas (Kế thừa từ cấu hình chuẩn trong database.py của bạn)
-MONGO_URI = "mongodb://minhlengendspro_db_user:minhduc123@ac-witmyyy-shard-00-00.e9bvp5a.mongodb.net:27017,ac-witmyyy-shard-00-01.e9bvp5a.mongodb.net:27017,ac-witmyyy-shard-00-02.e9bvp5a.mongodb.net:27017/?ssl=true&replicaSet=atlas-u5mki4-shard-0&authSource=admin&compressors=zlib"
-DATABASE_NAME = "get_set_n_go_db"
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+load_dotenv()
+
+# 1. Cấu hình kết nối MongoDB Atlas qua biến môi trường
+MONGO_URI = os.getenv("MONGO_URI")
+DATABASE_NAME = os.getenv("DATABASE_NAME", "get_set_n_go_db")
 COLLECTION_NAME = "Places"
 
 # Đường dẫn file dữ liệu sạch
@@ -40,6 +46,10 @@ def import_enriched_places():
     print(f"-> Đã tải thành công {total_records} địa điểm sạch vào bộ nhớ.")
 
     # 3. Kết nối MongoDB
+    if not MONGO_URI:
+        print(" LỖI: Không tìm thấy MONGO_URI trong biến môi trường hoặc backend/.env")
+        return
+
     print("\n2. Đang kết nối tới MongoDB Atlas...")
     try:
         client = MongoClient(MONGO_URI)
@@ -76,7 +86,6 @@ def import_enriched_places():
 
         client.close()
         print("\n==================================================================")
-        print(" HOÀN TẤT CHẶNG 1 XUẤT SẮC! CƠ SỞ DỮ LIỆU ĐÃ SẴN SÀNG.")
         print("==================================================================")
 
     except Exception as e:

@@ -1,8 +1,9 @@
+import os
 import requests
 from pydantic import ValidationError
 from backend.models.input_context import InputContextResponse
 
-API_BASE_URL = "http://127.0.0.1:8000"
+API_BASE_URL = os.getenv("BACKEND_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 INPUT_API_URL = f"{API_BASE_URL}/api/input/validate"
 PREFERENCES_API_URL = f"{API_BASE_URL}/api/input/preferences"
 

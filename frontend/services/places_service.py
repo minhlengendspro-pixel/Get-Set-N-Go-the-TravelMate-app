@@ -14,7 +14,10 @@ from typing import List, Dict, Any, Optional
 from PIL import Image, ImageOps
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PLACES_DATA_PATH = os.path.abspath(os.path.join(CURRENT_DIR, "..", "..", "backend", "data", "places_enriched.json"))
+_DEFAULT_PLACES_DATA_PATH = os.path.abspath(
+    os.path.join(CURRENT_DIR, "..", "..", "backend", "data", "places_enriched.json")
+)
+PLACES_DATA_PATH = os.getenv("PLACES_DATA_PATH", _DEFAULT_PLACES_DATA_PATH)
 ASSETS_DIR = os.path.abspath(os.path.join(CURRENT_DIR, "..", "assets", "places"))
 
 # ==============================================================================
