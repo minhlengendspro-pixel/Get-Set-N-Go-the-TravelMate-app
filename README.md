@@ -113,7 +113,31 @@ backend\.venv\Scripts\python.exe -m unittest discover -s backend/tests -p "test_
 ---
 
 ## 6. Khắc phục sự cố thường gặp
-
 - **Lỗi `503` ở `/health` hoặc `MongoDB connection failed` / timeout:** Kiểm tra lại `MONGO_URI` trong `.env` / `backend/.env`, kiểm tra kết nối Internet và đảm bảo IP hiện tại đã được mở trong MongoDB Atlas Network Access.
 - **Lỗi xung đột cổng `8000` hoặc `8501`:** Tắt tiến trình Uvicorn/Streamlit cũ đang chạy, hoặc đổi `BACKEND_PORT` / `FRONTEND_PORT` trong `.env` (khi dùng Docker Compose).
 - **Frontend báo không kết nối được Backend:** Kiểm tra cửa sổ `TravelMate Backend` hoặc log `docker compose logs backend`; xác nhận biến `BACKEND_BASE_URL` khớp với địa chỉ Backend đang chạy.
+
+
+
+## 7. Hướng dẫn cài đặt nhanh
+
+Yêu cầu: Máy có sẵn Git và Python 3.10+ (khuyến nghị 3.13).
+
+1. Clone dự án về thư mục ngắn (tránh lỗi giới hạn đường dẫn Windows)
+powershell
+cd D:\
+git clone https://github.com/minhlengendspro-pixel/Get-Set-N-Go-the-TravelMate-app.git TravelMate
+cd TravelMate
+
+(Nếu máy không có ổ D:\, đổi cd D:\ thành cd C:\.)
+
+2. Cài thư viện (chỉ chạy 1 lần đầu)
+powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+3. Điền MONGO_URI MongoDB Atlas (giữ nguyên cặp dấu nháy đơn '...')
+   $uri = 'mongodb://minhlengendspro_db_user:minhduc123@ac-witmyyy-shard-00-00.e9bvp5a.mongodb.net:27017,ac-witmyyy-shard-00-01.e9bvp5a.mongodb.net:27017,ac-witmyyy-shard-00-02.e9bvp5a.mongodb.net:27017/?ssl=true&replicaSet=atlas-u5mki4-shard-0&authSource=admin&compressors=zlib
+'
+(Get-Content .\backend\.env) -replace '^MONGO_URI=.*', "MONGO_URI=$uri" | Set-Content .\backend\.env -Encoding UTF8
+4. Khởi chạy
+powershell
+.\run_travelmate.bat
