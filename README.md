@@ -1,4 +1,4 @@
-# Get-Set-N-Go — TravelMate AI
+#  TravelMate AI — Get-Set-N-Go 
 
 Ứng dụng lập kế hoạch du lịch thông minh và bảo vệ an toàn ẩm thực tại Việt Nam, kết hợp Backend **FastAPI**, Frontend **Streamlit** và cơ sở dữ liệu **MongoDB Atlas**.
 
