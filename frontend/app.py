@@ -579,8 +579,76 @@ def _apply_preview_dest(dest_name: str) -> None:
 def switch_preview_dest_callback(dest_name: str) -> None:
     """Chuyen nhanh sang tinh khac trong danh sach goi y ngay tai Trang chu."""
     _apply_preview_dest(dest_name)
+    bundle = st.session_state.get("multi_dest_results", {}).get(dest_name, {})
+    if isinstance(bundle, dict) and bundle.get("generated_schedule"):
+        st.session_state["selected_places"] = dict(bundle.get("selected_places") or {})
+        st.session_state["selected_restaurants"] = dict(bundle.get("selected_restaurants") or {})
+        st.session_state["generated_schedule"] = bundle.get("generated_schedule")
+    else:
+        duration_days = int((st.session_state.get("last_params") or {}).get("duration_days", 3))
+        _auto_seed_trip_selections(
+            st.session_state.rec_places,
+            st.session_state.safe_restaurants,
+            duration_days,
+        )
+        sched_data = _generate_official_schedule_for_current_selection(
+            save_history=False,
+            show_toast=False,
+        )
+        if isinstance(bundle, dict):
+            bundle["selected_places"] = dict(st.session_state.selected_places)
+            bundle["selected_restaurants"] = dict(st.session_state.selected_restaurants)
+            bundle["generated_schedule"] = sched_data
     st.session_state["place_only_selected"] = False
-    st.toast(f"Đang xem trước gợi ý tại {dest_name}.")
+    st.toast(f"Đang xem trước gợi ý & lịch trình tại {dest_name}.")
+
+
+def launch_landmark_schedule_callback(landmark: Dict[str, Any], available_dests: List[str]) -> None:
+    """Chay luong goi y + an toan am thuc + lap lich trinh cho 1 diem den noi bat."""
+    p_id = str(landmark.get("poi_id") or landmark.get("id") or "").strip()
+    p_name = str(landmark.get("name") or "").strip()
+    meta = get_place_metadata(poi_id=p_id, name=p_name)
+
+    dest_target = str(landmark.get("destination") or meta.get("destination") or "Đà Nẵng").strip()
+    if dest_target not in available_dests and available_dests:
+        dest_target = available_dests[0]
+
+    raw_tags = meta.get("tags") or landmark.get("tags") or []
+    valid_tags = [t for t in raw_tags if t in SUPPORTED_TAGS]
+    if not valid_tags:
+        valid_tags = ["thiên nhiên", "văn hóa - lịch sử"]
+
+    cur_cfg = dict(st.session_state.get("trip_cfg", {}))
+    cur_mode_label = cur_cfg.get("mode_label", list(MODE_OPTIONS.keys())[0])
+    if MODE_OPTIONS.get(cur_mode_label) == "random" or cur_mode_label not in MODE_OPTIONS:
+        cur_mode_label = "Đi du lịch cùng gia đình"
+
+    cur_cfg.update(
+        {
+            "mode_label": cur_mode_label,
+            "dest_scope": DEST_SCOPE_FIXED,
+            "destination": dest_target,
+            "dest_candidates": [],
+            "interest_tags": valid_tags[:4],
+            "user_text": "",
+        }
+    )
+    st.session_state["trip_cfg"] = cur_cfg
+
+    clean_priority = dict(meta) if meta else {
+        k: v for k, v in landmark.items() if k not in ("image_obj", "image_src", "image_path")
+    }
+    if p_id and not clean_priority.get("id"):
+        clean_priority["id"] = p_id
+    st.session_state["_priority_landmark"] = clean_priority
+
+    _seed_dialog_from_trip_cfg(available_dests)
+    reset_live_filters(int(cur_cfg.get("max_meal_budget", 150000)))
+    st.session_state["active_dialog_open"] = False
+    st.session_state["is_random_challenge"] = False
+    st.session_state["random_challenge_meta"] = None
+    st.session_state["auto_run_pending"] = True
+    st.session_state["main_tab"] = "Trang chủ"
 
 
 def apply_preset_callback(preset: Dict[str, Any], available_dests: List[str]) -> None:
@@ -633,6 +701,7 @@ def restore_history_callback(history_item: Dict[str, Any], available_dests: List
     st.session_state["is_random_challenge"] = bool(history_item.get("is_random_challenge", False))
     st.session_state["random_challenge_meta"] = history_item.get("random_challenge_meta")
     st.session_state["api_errors"] = dict(history_item["api_errors"])
+    st.session_state["generated_schedule"] = history_item.get("generated_schedule")
 
     dest_val = hp.get("destination", "")
     if dest_val not in available_dests and available_dests:
@@ -660,6 +729,15 @@ def restore_history_callback(history_item: Dict[str, Any], available_dests: List
     }
     _seed_dialog_from_trip_cfg(available_dests)
     reset_live_filters(meal_cap_val)
+    _auto_seed_trip_selections(
+        st.session_state.rec_places,
+        st.session_state.safe_restaurants,
+        int(hp.get("duration_days", 3)),
+    )
+    if not st.session_state.get("generated_schedule") and (
+        st.session_state.selected_places or st.session_state.selected_restaurants
+    ):
+        _generate_official_schedule_for_current_selection(save_history=False, show_toast=False)
     st.session_state["main_tab"] = "Trang chủ"
     st.toast(f"Đã khôi phục kế hoạch cho {dest_val}.")
 
@@ -708,21 +786,137 @@ def toggle_restaurant_selection(restaurant: Dict[str, Any]) -> None:
         st.toast(f"Đã thêm '{restaurant.get('name')}' vào danh sách ẩm thực.")
 
 
-def select_top_recommendations_callback() -> None:
-    for rp in st.session_state.rec_places[:3]:
-        key = str(rp.get("id") or rp.get("name", ""))
+def _auto_seed_trip_selections(
+    rec_places: List[Dict[str, Any]],
+    safe_restaurants: List[Dict[str, Any]],
+    duration_days: int,
+    priority_place: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Lam sach gio hanh trinh va tu dong chon diem tham quan + quan an an toan theo tinh hien tai."""
+    st.session_state.selected_places = {}
+    st.session_state.selected_restaurants = {}
+
+    ordered_places: List[Dict[str, Any]] = []
+    seen_place_keys: set[str] = set()
+
+    def _place_identity(item: Dict[str, Any]) -> str:
+        return str(item.get("id") or item.get("poi_id") or item.get("name", "")).strip()
+
+    if isinstance(priority_place, dict):
+        p_key = _place_identity(priority_place)
+        p_name = str(priority_place.get("name", "")).strip().casefold()
+        if p_key:
+            ordered_places.append(priority_place)
+            seen_place_keys.add(p_key)
+            if p_name:
+                seen_place_keys.add(p_name)
+
+    for rp in rec_places:
+        if not isinstance(rp, dict):
+            continue
+        r_key = _place_identity(rp)
+        r_name = str(rp.get("name", "")).strip().casefold()
+        if not r_key or r_key in seen_place_keys or (r_name and r_name in seen_place_keys):
+            continue
+        ordered_places.append(rp)
+        seen_place_keys.add(r_key)
+        if r_name:
+            seen_place_keys.add(r_name)
+
+    max_places = min(len(ordered_places), max(3, int(duration_days or 1) * 2))
+    for rp in ordered_places[:max_places]:
+        key = _place_identity(rp)
         if key:
             st.session_state.selected_places[key] = rp
-    for rr in st.session_state.safe_restaurants[:2]:
-        key = str(rr.get("id") or rr.get("name", ""))
+
+    max_rests = min(len(safe_restaurants), max(2, int(duration_days or 1) * 2))
+    for rr in safe_restaurants[:max_rests]:
+        if not isinstance(rr, dict):
+            continue
+        key = str(rr.get("id") or rr.get("name", "")).strip()
         if key:
             st.session_state.selected_restaurants[key] = rr
-    st.toast("Đã chọn nhanh tối đa 3 điểm tham quan và 2 quán ăn an toàn hàng đầu.")
+
+
+def _generate_official_schedule_for_current_selection(
+    save_history: bool = True,
+    show_toast: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Goi API Scheduler de tao lich trinh de xuat theo ngay cho gio lua chon hien tai."""
+    p_info = st.session_state.last_params or _build_active_params_from_cfg()
+    sel_places = list(st.session_state.selected_places.values())
+    sel_restaurants = list(st.session_state.selected_restaurants.values())
+
+    if not (sel_places or sel_restaurants):
+        st.session_state["generated_schedule"] = None
+        return None
+
+    days_count = max(1, int(p_info.get("duration_days", 1) or 1))
+    sched_ctx = {
+        "destination": p_info.get("destination", ""),
+        "duration": days_count,
+        "mode": p_info.get("mode", "family"),
+        "tags": list(st.session_state.parsed_tags or []),
+        "tag_weights": dict(st.session_state.tag_weights or {}),
+    }
+    all_safe_dishes = [
+        d
+        for r in sel_restaurants
+        if isinstance(r, dict)
+        for d in r.get("safe_dishes", [])
+    ]
+
+    sched_res = create_travel_schedule(
+        input_context=sched_ctx,
+        places=sel_places,
+        tv2_result={"safe_dishes": all_safe_dishes},
+        tv3_result={
+            "restaurants": sel_restaurants,
+            "safe_restaurants": sel_restaurants,
+        },
+    )
+
+    if sched_res["success"]:
+        sched_data = sched_res["data"]
+        st.session_state["generated_schedule"] = sched_data
+        st.session_state.api_errors.pop("scheduler", None)
+        if save_history:
+            try:
+                save_search_history(
+                    keyword=f"Lịch trình {p_info.get('destination', '')} ({days_count}N)",
+                    destination=p_info.get("destination", ""),
+                    search_type="scheduler",
+                    request_data=sched_ctx,
+                    result_data=sched_data,
+                    timeout=4,
+                )
+            except Exception:
+                pass
+        if show_toast:
+            st.toast("Đã cập nhật lịch trình chi tiết theo ngày!")
+        return sched_data
+
+    st.session_state.api_errors["scheduler"] = (
+        sched_res.get("error") or "Không thể tạo lịch trình theo ngày từ Backend."
+    )
+    return None
+
+
+def select_top_recommendations_callback() -> None:
+    duration_days = int((st.session_state.get("last_params") or {}).get("duration_days", 3))
+    _auto_seed_trip_selections(
+        st.session_state.rec_places,
+        st.session_state.safe_restaurants,
+        duration_days,
+    )
+    _generate_official_schedule_for_current_selection(save_history=False, show_toast=False)
+    st.toast("Đã chọn nhanh các điểm tham quan & quán ăn an toàn hàng đầu và cập nhật lịch trình.")
 
 
 def clear_selections_callback() -> None:
     st.session_state.selected_places = {}
     st.session_state.selected_restaurants = {}
+    st.session_state["generated_schedule"] = None
     st.toast("Đã làm trống danh sách điểm đến và quán ăn đang chọn.")
 
 
@@ -930,6 +1124,24 @@ def execute_travel_pipeline(
             )
 
     primary_dest = target_dests[0]
+    priority_place = st.session_state.pop("_priority_landmark", None)
+    matching_priority = None
+    if isinstance(priority_place, dict):
+        prio_dest = str(priority_place.get("destination", "")).strip().casefold()
+        if not prio_dest or prio_dest == primary_dest.strip().casefold():
+            matching_priority = priority_place
+            primary_bundle = multi_results.get(primary_dest)
+            if isinstance(primary_bundle, dict):
+                cur_rec = list(primary_bundle.get("rec_places") or [])
+                p_id = str(priority_place.get("id") or priority_place.get("poi_id") or "").strip()
+                p_name = str(priority_place.get("name", "")).strip().casefold()
+                deduped = [
+                    rp for rp in cur_rec
+                    if str(rp.get("id") or "").strip() != p_id
+                    and str(rp.get("name", "")).strip().casefold() != p_name
+                ]
+                primary_bundle["rec_places"] = [priority_place] + deduped
+
     st.session_state.is_submitted = True
     st.session_state.parsed_tags = final_tags
     st.session_state.parsed_from_text = new_from_text
@@ -959,6 +1171,20 @@ def execute_travel_pipeline(
         "top_k": top_k,
     }
     _apply_preview_dest(primary_dest)
+    _auto_seed_trip_selections(
+        st.session_state.rec_places,
+        st.session_state.safe_restaurants,
+        duration_days,
+        priority_place=matching_priority,
+    )
+    sched_data = _generate_official_schedule_for_current_selection(
+        save_history=True,
+        show_toast=False,
+    )
+    if isinstance(multi_results.get(primary_dest), dict):
+        multi_results[primary_dest]["selected_places"] = dict(st.session_state.selected_places)
+        multi_results[primary_dest]["selected_restaurants"] = dict(st.session_state.selected_restaurants)
+        multi_results[primary_dest]["generated_schedule"] = sched_data
 
     # Dong bo lich su tim kiem len MongoDB (Module 4) khong chan luong chinh neu offline
     try:
@@ -1003,6 +1229,7 @@ def execute_travel_pipeline(
         "multi_dest_results": dict(multi_results),
         "ranked_dest_cards": list(ranked_cards),
         "preview_dest": primary_dest,
+        "generated_schedule": sched_data,
         "is_random_challenge": False,
         "random_challenge_meta": None,
         "api_errors": dict(st.session_state.api_errors),
@@ -1132,8 +1359,17 @@ def execute_random_challenge_pipeline(
         "top_k": max(5, len(rc_places)),
     }
     reset_live_filters(int(max_budget_per_meal))
-
+    _auto_seed_trip_selections(
+        rc_places,
+        safe_restaurants,
+        duration_days,
+    )
+    sched_data = None
     if rc_res["success"]:
+        sched_data = _generate_official_schedule_for_current_selection(
+            save_history=True,
+            show_toast=False,
+        )
         try:
             save_search_history(
                 keyword=f"Random Challenge Toàn quốc: {picked_dest}",
@@ -1169,6 +1405,7 @@ def execute_random_challenge_pipeline(
             "multi_dest_results": {},
             "ranked_dest_cards": [],
             "preview_dest": picked_dest,
+            "generated_schedule": sched_data,
             "is_random_challenge": True,
             "random_challenge_meta": dict(meta_info),
             "api_errors": dict(errors),
@@ -2337,6 +2574,164 @@ def build_itinerary_text_summary(
     return "\n".join(lines)
 
 
+def render_official_schedule_section(
+    p_info: Dict[str, Any],
+    sel_places: List[Dict[str, Any]],
+    sel_restaurants: List[Dict[str, Any]],
+    tech_mode: bool,
+    key_prefix: str,
+    show_open_schedule_tab_btn: bool = False,
+) -> None:
+    """Hien thi khoi Lich trinh de xuat theo ngay (tich hop du lieu Module 1, 2, 3, 4) dung chung."""
+    dest_name = str(p_info.get("destination", "") or "Việt Nam")
+    mode_key = str(p_info.get("mode", "family") or "family")
+    days_count = max(1, int(p_info.get("duration_days", 1) or 1))
+    group_cnt = max(1, int(p_info.get("group_size", 1) or 1))
+    allergens_list = [str(a) for a in (p_info.get("allergens") or []) if str(a).strip()]
+
+    st.markdown(
+        "#### Lịch trình đề xuất theo ngày (Tích hợp Module 1 · 2 · 3 · 4 Scheduler)"
+        if tech_mode
+        else "#### Lịch trình đề xuất theo ngày"
+    )
+
+    with st.container(horizontal=True, wrap=True):
+        st.badge(f"Chế độ: {mode_key.upper()}", color="blue")
+        st.badge(f"Điểm đến: {dest_name}", color="primary")
+        st.badge(f"{days_count} ngày · {group_cnt} khách", color="gray")
+        if allergens_list:
+            st.badge(f"Tránh dị ứng: {', '.join(allergens_list)}", color="red")
+
+    if show_open_schedule_tab_btn:
+        b1, b2, b3 = st.columns([4, 3, 3], vertical_alignment="center")
+    else:
+        b1, b2 = st.columns([5, 5], vertical_alignment="center")
+        b3 = None
+
+    with b1:
+        if st.button(
+            "Cập nhật lịch trình theo lựa chọn",
+            key=f"{key_prefix}_regen_btn",
+            type="primary",
+            width="stretch",
+            disabled=not (sel_places or sel_restaurants),
+        ):
+            with st.spinner("Đang tạo / cập nhật lịch trình chi tiết theo ngày..."):
+                _generate_official_schedule_for_current_selection(
+                    save_history=True,
+                    show_toast=True,
+                )
+            st.rerun()
+
+    with b2:
+        summary_txt = build_itinerary_text_summary(p_info, sel_places, sel_restaurants)
+        st.download_button(
+            "Tải tóm tắt (.txt)",
+            data=summary_txt.encode("utf-8"),
+            file_name=f"lich_trinh_{dest_name.lower().replace(' ', '_')}.txt",
+            mime="text/plain",
+            key=f"{key_prefix}_dl_txt_btn",
+            width="stretch",
+        )
+
+    if b3 is not None:
+        with b3:
+            st.button(
+                "Tùy chỉnh chi tiết lịch trình",
+                key=f"{key_prefix}_open_tab_btn",
+                type="secondary",
+                width="stretch",
+                on_click=switch_tab_callback,
+                args=("Lịch trình chi tiết",),
+            )
+
+    sched_err = (st.session_state.get("api_errors") or {}).get("scheduler")
+    if sched_err:
+        st.error(
+            f"Không thể tạo lịch trình theo ngày từ Backend: {sched_err}. "
+            "Vui lòng thử bấm 'Cập nhật lịch trình theo lựa chọn'."
+        )
+
+    gen_sched = st.session_state.get("generated_schedule")
+    if isinstance(gen_sched, dict) and gen_sched.get("schedule"):
+        st.caption(
+            f"Tổng số ngày: {gen_sched.get('total_days', days_count)} | "
+            f"Tổng hoạt động đã xếp: {gen_sched.get('total_activities', 0)}"
+        )
+        for day_item in gen_sched.get("schedule", []):
+            day_num = day_item.get("day", 1)
+            activities = day_item.get("activities", [])
+            with st.container(border=True):
+                st.markdown(f"**Ngày {day_num}** ({len(activities)} hoạt động)")
+                if not activities:
+                    st.caption("Tự do nghỉ ngơi hoặc khám phá ẩm thực địa phương.")
+                for act_idx, act in enumerate(activities, start=1):
+                    act_type = act.get("type", "place")
+                    act_name = act.get("name", "Hoạt động")
+                    act_dest = act.get("destination") or dest_name
+                    act_addr = act.get("address", "")
+                    ac1, ac2 = st.columns([8, 2], vertical_alignment="center")
+                    with ac1:
+                        if act_type == "restaurant":
+                            safe_dishes_list = act.get("safe_dishes", [])
+                            dish_names = ", ".join(
+                                d.get("dish_name", "") for d in safe_dishes_list[:4] if isinstance(d, dict)
+                            )
+                            st.markdown(f"{act_idx}. **Nhà hàng an toàn:** {act_name}")
+                            st.caption(
+                                f"{act_addr or act_dest} · {int(act.get('avg_cost_per_person', 0) or 0):,}đ/người"
+                                + (f" · Món an toàn: {dish_names}" if dish_names else "")
+                            )
+                        else:
+                            st.markdown(f"{act_idx}. **Tham quan:** {act_name}")
+                            st.caption(
+                                f"{act_dest} · Đánh giá: {_format_rating_label(act.get('rating', 0))}"
+                            )
+                    with ac2:
+                        st.link_button(
+                            "Google Maps",
+                            build_google_maps_url(act_name, act_dest, act_addr),
+                            width="stretch",
+                        )
+
+        rem_places = gen_sched.get("remaining_places", [])
+        if rem_places:
+            with st.expander(f"Địa điểm dự phòng chưa xếp lịch ({len(rem_places)} điểm)"):
+                for rp in rem_places:
+                    st.write(f"- {rp.get('name')} ({rp.get('destination', dest_name)})")
+    else:
+        if not sel_places and not sel_restaurants:
+            st.info(
+                "Hãy chọn ít nhất 1 địa điểm hoặc quán ăn để hệ thống lên lịch trình theo ngày."
+            )
+        else:
+            st.caption(
+                "Bản phân bổ nháp. Nhấn 'Cập nhật lịch trình theo lựa chọn' ở trên để xếp lịch chính thức từ Backend."
+            )
+            preview_days = min(days_count, 5)
+            for d_idx in range(preview_days):
+                morning_p = sel_places[(d_idx * 2) % len(sel_places)] if sel_places else None
+                afternoon_p = sel_places[(d_idx * 2 + 1) % len(sel_places)] if len(sel_places) > 1 else None
+                lunch_r = sel_restaurants[d_idx % len(sel_restaurants)] if sel_restaurants else None
+                dinner_r = sel_restaurants[(d_idx + 1) % len(sel_restaurants)] if len(sel_restaurants) > 1 else lunch_r
+
+                with st.container(border=True):
+                    st.markdown(f"**Ngày {d_idx + 1}**")
+                    dc1, dc2, dc3, dc4 = st.columns(4)
+                    with dc1:
+                        st.caption("Sáng (Tham quan)")
+                        st.write(morning_p.get("name") if morning_p else "Tự do nghỉ ngơi")
+                    with dc2:
+                        st.caption("Trưa (Ẩm thực an toàn)")
+                        st.write(lunch_r.get("name") if lunch_r else "Chưa gán quán")
+                    with dc3:
+                        st.caption("Chiều (Tham quan)")
+                        st.write(afternoon_p.get("name") if afternoon_p else "Khám phá tự do")
+                    with dc4:
+                        st.caption("Tối (Ẩm thực an toàn)")
+                        st.write(dinner_r.get("name") if dinner_r else "Chưa gán quán")
+
+
 # ==============================================================================
 # KHOI TAO TRANG THAI & SIDEBAR DIEU KHIEN NHANH (LIVE CONTROL RAIL)
 # ==============================================================================
@@ -2661,6 +3056,14 @@ if tab_home.open is not False:
                                 f"<div class='tm-mode-desc'>{html.escape(lm['destination'])} — {html.escape(lm['subtitle'])}</div>",
                                 unsafe_allow_html=True,
                             )
+                            st.button(
+                                "Lập lịch trình tới đây",
+                                key=f"showcase_plan_btn_{lm['poi_id']}",
+                                type="primary",
+                                width="stretch",
+                                on_click=launch_landmark_schedule_callback,
+                                args=(lm, destinations_list),
+                            )
                             if st.button(
                                 "Xem thông tin & nội dung",
                                 key=f"showcase_detail_btn_{lm['poi_id']}",
@@ -2838,6 +3241,18 @@ if tab_home.open is not False:
                             )
 
             render_selection_dock()
+
+            home_sel_places = list(st.session_state.selected_places.values())
+            home_sel_restaurants = list(st.session_state.selected_restaurants.values())
+            with st.container(border=True, key="home_official_schedule_box"):
+                render_official_schedule_section(
+                    p_info=active_params,
+                    sel_places=home_sel_places,
+                    sel_restaurants=home_sel_restaurants,
+                    tech_mode=tech_mode,
+                    key_prefix="home_sched",
+                    show_open_schedule_tab_btn=True,
+                )
 
             # ------------------------------------------------------------------
             # PHAN 1: DIA DIEM THAM QUAN (MODULE 3 HOAC MODULE 4 RANDOM)
@@ -3166,48 +3581,24 @@ if tab_schedule.open is not False:
                 )
             with act_c2:
                 if st.button(
-                    "Tạo lịch trình tối ưu (Module 4)",
+                    "Cập nhật lịch trình theo ngày (Module 4)"
+                    if tech_mode
+                    else "Tạo / Cập nhật lịch trình theo ngày",
                     key="sched_generate_btn",
                     type="primary",
                     width="stretch",
                     disabled=not (sel_places or sel_restaurants),
                 ):
-                    sched_ctx = {
-                        "destination": p_info.get("destination", ""),
-                        "duration": days_count,
-                        "tags": list(st.session_state.parsed_tags or []),
-                    }
-                    all_safe_dishes = [
-                        d
-                        for r in sel_restaurants
-                        for d in r.get("safe_dishes", [])
-                    ]
-                    with st.spinner("Đang phân bổ lịch trình theo ngày qua Module 4 Scheduler..."):
-                        sched_res = create_travel_schedule(
-                            input_context=sched_ctx,
-                            places=sel_places,
-                            tv2_result={"safe_dishes": all_safe_dishes},
-                            tv3_result={
-                                "restaurants": sel_restaurants,
-                                "safe_restaurants": sel_restaurants,
-                            },
+                    with st.spinner("Đang phân bổ lịch trình theo ngày..."):
+                        sched_data = _generate_official_schedule_for_current_selection(
+                            save_history=True,
+                            show_toast=False,
                         )
-                    if sched_res["success"]:
-                        st.session_state["generated_schedule"] = sched_res["data"]
-                        try:
-                            save_search_history(
-                                keyword=f"Lịch trình {p_info.get('destination', '')} ({days_count}N)",
-                                destination=p_info.get("destination", ""),
-                                search_type="scheduler",
-                                request_data=sched_ctx,
-                                result_data=sched_res["data"],
-                                timeout=4,
-                            )
-                        except Exception:
-                            pass
-                        st.toast("Đã tạo lịch trình chi tiết từ Module 4 Backend!")
+                    if sched_data:
+                        st.toast("Đã cập nhật lịch trình chi tiết theo ngày!")
                     else:
-                        st.error(sched_res["error"] or "Không thể tạo lịch trình từ Backend.")
+                        err_msg = (st.session_state.get("api_errors") or {}).get("scheduler")
+                        st.error(err_msg or "Không thể tạo lịch trình từ Backend.")
             with act_c3:
                 summary_txt = build_itinerary_text_summary(p_info, sel_places, sel_restaurants)
                 st.download_button(
@@ -3267,82 +3658,14 @@ if tab_schedule.open is not False:
                                     st.rerun()
 
             st.divider()
-            gen_sched = st.session_state.get("generated_schedule")
-            if isinstance(gen_sched, dict) and gen_sched.get("schedule"):
-                st.markdown("#### Lịch trình chính thức theo ngày (Module 4 Scheduler)")
-                st.caption(
-                    f"Tổng số ngày: {gen_sched.get('total_days', days_count)} | "
-                    f"Tổng hoạt động đã xếp: {gen_sched.get('total_activities', 0)}"
-                )
-                for day_item in gen_sched.get("schedule", []):
-                    day_num = day_item.get("day", 1)
-                    activities = day_item.get("activities", [])
-                    with st.container(border=True):
-                        st.markdown(f"**Ngày {day_num}** ({len(activities)} hoạt động)")
-                        if not activities:
-                            st.caption("Tự do nghỉ ngơi hoặc khám phá ẩm thực địa phương.")
-                        for act_idx, act in enumerate(activities, start=1):
-                            act_type = act.get("type", "place")
-                            act_name = act.get("name", "Hoạt động")
-                            act_dest = act.get("destination") or p_info.get("destination", "")
-                            act_addr = act.get("address", "")
-                            ac1, ac2 = st.columns([8, 2], vertical_alignment="center")
-                            with ac1:
-                                if act_type == "restaurant":
-                                    safe_dishes_list = act.get("safe_dishes", [])
-                                    dish_names = ", ".join(
-                                        d.get("dish_name", "") for d in safe_dishes_list[:4] if isinstance(d, dict)
-                                    )
-                                    st.markdown(f"{act_idx}. **Nhà hàng an toàn:** {act_name}")
-                                    st.caption(
-                                        f"{act_addr or act_dest} · {int(act.get('avg_cost_per_person', 0) or 0):,}đ/người"
-                                        + (f" · Món an toàn: {dish_names}" if dish_names else "")
-                                    )
-                                else:
-                                    st.markdown(f"{act_idx}. **Tham quan:** {act_name}")
-                                    st.caption(
-                                        f"{act_dest} · Đánh giá: {_format_rating_label(act.get('rating', 0))}"
-                                    )
-                            with ac2:
-                                st.link_button(
-                                    "Google Maps",
-                                    build_google_maps_url(act_name, act_dest, act_addr),
-                                    width="stretch",
-                                )
-
-                rem_places = gen_sched.get("remaining_places", [])
-                if rem_places:
-                    with st.expander(f"Địa điểm dự phòng chưa xếp lịch ({len(rem_places)} điểm)"):
-                        for rp in rem_places:
-                            st.write(f"- {rp.get('name')} ({rp.get('destination', p_info.get('destination', ''))})")
-            else:
-                st.markdown("#### Lịch trình gợi ý theo ngày (Bản xem trước)")
-                if not sel_places and not sel_restaurants:
-                    st.info("Hãy chọn ít nhất 1 địa điểm hoặc quán ăn để hệ thống lên khung gợi ý Sáng / Trưa / Chiều / Tối theo ngày.")
-                else:
-                    st.caption("Bản phân bổ nháp. Nhấn 'Tạo lịch trình tối ưu (Module 4)' ở trên để xếp lịch chính thức từ Backend.")
-                    preview_days = min(days_count, 5)
-                    for d_idx in range(preview_days):
-                        morning_p = sel_places[(d_idx * 2) % len(sel_places)] if sel_places else None
-                        afternoon_p = sel_places[(d_idx * 2 + 1) % len(sel_places)] if len(sel_places) > 1 else None
-                        lunch_r = sel_restaurants[d_idx % len(sel_restaurants)] if sel_restaurants else None
-                        dinner_r = sel_restaurants[(d_idx + 1) % len(sel_restaurants)] if len(sel_restaurants) > 1 else lunch_r
-
-                        with st.container(border=True):
-                            st.markdown(f"**Ngày {d_idx + 1}**")
-                            dc1, dc2, dc3, dc4 = st.columns(4)
-                            with dc1:
-                                st.caption("Sáng (Tham quan)")
-                                st.write(morning_p.get("name") if morning_p else "Tự do nghỉ ngơi")
-                            with dc2:
-                                st.caption("Trưa (Ẩm thực an toàn)")
-                                st.write(lunch_r.get("name") if lunch_r else "Chưa gán quán")
-                            with dc3:
-                                st.caption("Chiều (Tham quan)")
-                                st.write(afternoon_p.get("name") if afternoon_p else "Khám phá tự do")
-                            with dc4:
-                                st.caption("Tối (Ẩm thực an toàn)")
-                                st.write(dinner_r.get("name") if dinner_r else "Chưa gán quán")
+            render_official_schedule_section(
+                p_info=p_info,
+                sel_places=sel_places,
+                sel_restaurants=sel_restaurants,
+                tech_mode=tech_mode,
+                key_prefix="tab_sched",
+                show_open_schedule_tab_btn=False,
+            )
 
             if tech_mode:
                 st.divider()
